@@ -1,5 +1,9 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { parse } from 'yaml'
 import { fetchRegistry, findPack, resolveRef } from '../src/pack/registry.js'
 import type { Registry } from '../src/pack/registry.js'
 
@@ -85,5 +89,27 @@ describe('resolveRef', () => {
       () => resolveRef('atolis-hq', 'corum', undefined, mockFetch),
       /no tags found/i,
     )
+  })
+})
+
+describe('official registry', () => {
+  it('lists every bundled pack with a matching manifest and existing templates', () => {
+    const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
+    const registry = parse(fs.readFileSync(path.join(root, 'packs/registry.yaml'), 'utf8')) as Registry
+    const bundled = fs.readdirSync(path.join(root, '.corum/packs'), { withFileTypes: true })
+      .filter(entry => entry.isDirectory()).map(entry => entry.name).sort()
+    assert.deepEqual(registry.packs.map(pack => pack.name).sort(), bundled)
+    for (const name of bundled) {
+      const pack = findPack(registry, name)
+      assert.equal(pack.repo, 'https://github.com/atolis-hq/corum')
+      const packDir = path.join(root, pack.path)
+      const manifest = parse(fs.readFileSync(path.join(packDir, 'pack.yaml'), 'utf8')) as {
+        name: string; templates: string[]
+      }
+      assert.equal(manifest.name, name)
+      for (const template of manifest.templates) {
+        assert.ok(fs.statSync(path.join(packDir, 'templates', template + '.yaml')).isFile())
+      }
+    }
   })
 })

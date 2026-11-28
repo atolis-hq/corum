@@ -16,6 +16,10 @@ packs:
     description: "Messaging templates (DomainEvent, IntegrationEvent)"
     repo: https://github.com/atolis-hq/corum
     path: .corum/packs/messaging
+  - name: handlers
+    description: "Optional message handler templates (CommandHandler, EventHandler)"
+    repo: https://github.com/atolis-hq/corum
+    path: .corum/packs/handlers
   - name: extract
     description: "Corum interchange import adapter and schema"
     repo: https://github.com/atolis-hq/corum
