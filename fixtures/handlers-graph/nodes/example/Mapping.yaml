@@ -1,0 +1,10 @@
+id: example.Mapping.result
+template: Mapping
+schemaVersion: "1"
+metadata:
+  component: example
+  state: proposed
+  stability: unstable
+  lastModifiedAt: "2026-01-01"
+properties:
+  type: string

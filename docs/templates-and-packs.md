@@ -95,11 +95,18 @@ whether to trust a pack.
 | `domain` | `DomainModel`, `DomainOperation`, `Command`, `ReadModel`, `ValueObject`, `Invariant` | - |
 | `rest` | `APIEndpoint` | OpenAPI |
 | `messaging` | `Event`, `DomainEvent`, `IntegrationEvent` | AsyncAPI |
+| `handlers` | Optional `Handler`, `CommandHandler`, `EventHandler` | - |
 | `extract` | Interchange format schema (not installed by default) | `corum` interchange files |
 
 The domain pack also provides the semantic `writes` edge type, from a state-changing
 command to a read model. Its bidirectional traversal supports finding a read model’s
 writers. Read models can own `DomainOperation` entries in an `operations` section.
+
+The optional handlers pack depends only on `core`; it can be used with domain,
+messaging, both or neither. Install it with `corum pack install handlers`.
+`Handler` is abstract; `CommandHandler` and `EventHandler` inherit its description
+property and edge contract: outgoing `calls`, `reads`, `triggers`, `produces`, and
+incoming `triggers`. The domain-specific `writes` edge is not part of this contract.
 
 ### Installing and listing
 
