@@ -67,8 +67,8 @@ describe('pack loader', () => {
   })
 
   it('loads optional handlers with inherited properties and edge contracts', async () => {
-    const source = new FileGraphSource({ graphDir: fixtureGraphDir })
-    const graph = await loadGraph({ source })
+    const graph = await loadGraph({ graphPath: path.join(repoRoot, 'fixtures/handlers-graph') })
+    assert.deepEqual(graph.diagnostics, [])
     assert.equal(graph.templates.get('Handler')!.info.abstract, true)
     for (const name of ['CommandHandler', 'EventHandler']) {
       const template = graph.templates.get(name)!
@@ -76,7 +76,7 @@ describe('pack loader', () => {
       assert.equal(template.extends, 'Handler')
       assert.equal(template.ui?.nav?.navGroup, 'Handler')
       assert.deepEqual(getEdgeTypeConstraints(graph.templates, name), {
-        outgoing: ['calls', 'writes', 'reads', 'triggers', 'produces'], incoming: ['triggers'],
+        outgoing: ['calls', 'reads', 'triggers', 'produces'], incoming: ['triggers'],
       })
       const node: Node = {
         id: 'orders.' + name + '.handle', namespace: 'orders', template: name,
@@ -88,12 +88,36 @@ describe('pack loader', () => {
       assert.ok(lintNode(graph, { ...node, properties: { description: 42 } }).length > 0)
       assert.ok(lintNode(graph, { ...node, properties: { unknown: true } }).length > 0)
     }
-    assert.deepEqual(getEdgeTypeConstraints(graph.templates, 'Command'), {
+    const sample = await loadGraph({ graphPath: fixtureGraphDir })
+    assert.deepEqual(getEdgeTypeConstraints(sample.templates, 'Command'), {
       outgoing: ['triggers', 'calls', 'writes'], incoming: ['produces', 'triggers'],
     })
-    assert.deepEqual(getEdgeTypeConstraints(graph.templates, 'Event'), {
+    assert.deepEqual(getEdgeTypeConstraints(sample.templates, 'Event'), {
       outgoing: ['triggers'], incoming: ['produces', 'triggers'],
     })
+  })
+
+  it('keeps handlers optional across domain and messaging pack selections', async () => {
+    const content = await buildPackContentMap()
+    const handlerSource = new FileGraphSource({ graphDir: path.join(repoRoot, 'fixtures/handlers-graph') })
+    const handlers = await handlerSource.loadPackContent(await handlerSource.defaultBranch())
+    for (const domain of [false, true]) for (const messaging of [false, true]) {
+      const selected = new Map([...content].filter(([key]) =>
+        key.startsWith('core/') || (domain && key.startsWith('domain/')) ||
+        (messaging && key.startsWith('messaging/'))))
+      const diagnostics: Diagnostic[] = []
+      const without = loadPacks(selected, diagnostics)
+      for (const name of ['Handler', 'CommandHandler', 'EventHandler']) assert.equal(without.has(name), false)
+      assert.equal(without.has('DomainModel'), domain)
+      assert.equal(without.has('Event'), messaging)
+      for (const [key, value] of handlers) selected.set(key, value)
+      const source = new FileGraphSource({ graphDir: path.join(repoRoot, 'fixtures/handlers-graph') })
+      source.loadPackContent = async () => selected
+      const graph = await loadGraph({ source })
+      assert.deepEqual(graph.diagnostics, [])
+      assert.equal([...graph.edgesByFrom.values()].flat().length, 4)
+      assert.deepEqual(diagnostics, [])
+    }
   })
 
   it('applies _base owned sections to all templates', async () => {

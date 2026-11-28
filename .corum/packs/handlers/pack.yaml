@@ -1,0 +1,9 @@
+name: handlers
+version: "1.0.0"
+description: "Optional message handler templates."
+requires:
+  - core
+templates:
+  - Handler
+  - CommandHandler
+  - EventHandler

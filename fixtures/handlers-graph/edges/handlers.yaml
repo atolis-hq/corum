@@ -1,0 +1,21 @@
+edges:
+  - from: example.CommandHandler.handle
+    to: example.Mapping.result
+    type: calls
+    state: proposed
+    stability: unstable
+  - from: example.CommandHandler.handle
+    to: example.Mapping.result
+    type: reads
+    state: proposed
+    stability: unstable
+  - from: example.CommandHandler.handle
+    to: example.EventHandler.handle
+    type: triggers
+    state: proposed
+    stability: unstable
+  - from: example.CommandHandler.handle
+    to: example.Mapping.result
+    type: produces
+    state: proposed
+    stability: unstable

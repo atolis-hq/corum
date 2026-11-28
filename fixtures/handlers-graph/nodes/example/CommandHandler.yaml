@@ -1,0 +1,10 @@
+id: example.CommandHandler.handle
+template: CommandHandler
+schemaVersion: "1"
+metadata:
+  component: example
+  state: proposed
+  stability: unstable
+  lastModifiedAt: "2026-01-01"
+properties:
+  description: Handles a message

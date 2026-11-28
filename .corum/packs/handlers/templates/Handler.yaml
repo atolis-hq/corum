@@ -16,7 +16,7 @@ properties:
       type: string
 
 edge-types:
-  outgoing: [calls, writes, reads, triggers, produces]
+  outgoing: [calls, reads, triggers, produces]
   incoming: [triggers]
 
 ui:

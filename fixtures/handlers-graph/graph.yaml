@@ -1,0 +1,6 @@
+schemaVersion: "1"
+templatePacks:
+  - name: core
+    path: ../../.corum/packs/core
+  - name: handlers
+    path: ../../.corum/packs/handlers
