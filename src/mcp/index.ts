@@ -9,6 +9,8 @@ import {
   getCluster,
   getClusterView,
   getGraphSummary,
+  getGraphRollup,
+  type GraphRollupOptions,
   getLineage,
   getLinkedFields,
   getKindRegistry,
@@ -204,6 +206,7 @@ export function createMcpHandlers(graph: Graph, source?: GraphSource, cache?: Mu
   get_graph_metadata: ToolHandler
   get_lineage: ToolHandler
   get_linked_fields: ToolHandler
+  get_coupling_summary: ToolHandler
   get_graph_summary: ToolHandler
   search_nodes: ToolHandler
   list_branches: ToolHandler
@@ -259,6 +262,22 @@ export function createMcpHandlers(graph: Graph, source?: GraphSource, cache?: Mu
       } catch (err) {
         return errorResult(err)
       }
+    },
+
+    get_coupling_summary(args) {
+      const run = (targetGraph: Graph): ToolResult => formatResult(getGraphRollup(targetGraph, {
+        groupBy: args.group_by as GraphRollupOptions['groupBy'],
+        edgeTypes: args.edge_types as string[] | undefined,
+        namespaces: args.namespaces as string[] | undefined,
+        kinds: args.kinds as string[] | undefined,
+        fromGroup: args.from_group as string | undefined,
+        toGroup: args.to_group as string | undefined,
+        sampleLimit: args.sample_limit as number | undefined,
+      }), args.format, getCompactKeys(args) || args.compact === true)
+      if (hasBranch(args)) {
+        return withBranchGraph(source, String(args.branch), branch => run(branch.graph), cache)
+      }
+      try { return run(readGraph()) } catch (err) { return errorResult(err) }
     },
 
     get_graph_summary(args) {
@@ -1136,6 +1155,25 @@ export function getMcpToolDefinitions(): ToolDefinition[] {
       },
     },
     {
+      name: 'get_coupling_summary',
+      description: 'Quotient graph coupling counts, directed boundary pairs and non-trivial SCC cycles over authored visible edges. No topological order. Drill-down returns exact edges; sampling is opt-in.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          group_by: { type: 'string', enum: ['namespace', 'kind', 'template'] },
+          edge_types: { type: 'array', items: { type: 'string' } },
+          namespaces: { type: 'array', items: { type: 'string' } },
+          kinds: { type: 'array', items: { type: 'string' } },
+          from_group: { type: 'string', description: 'Exact directed drill-down; requires to_group.' },
+          to_group: { type: 'string', description: 'Exact directed drill-down; requires from_group.' },
+          sample_limit: { type: 'integer', minimum: 0, description: 'Edges per pair; zero omits samples. Drill-down is unlimited.' },
+          compact: { type: 'boolean', description: 'Alias for compact_keys.' },
+          branch: BRANCH_READ_PARAM,
+          ...IO_PARAMS,
+        },
+      },
+    },
+    {
       name: 'get_graph_summary',
       description: 'High-level stats: node count, namespace count and counts by kind, orphan breakdown, edge counts by type, diagnostic count.',
       inputSchema: {
@@ -1500,6 +1538,8 @@ export async function startMcpServer(options: McpServerOptions = {}): Promise<vo
         return await handlers.get_lineage(args)
       case 'get_linked_fields':
         return await handlers.get_linked_fields(args)
+      case 'get_coupling_summary':
+        return await handlers.get_coupling_summary(args)
       case 'get_graph_summary':
         return await handlers.get_graph_summary(args)
       case 'search_nodes':

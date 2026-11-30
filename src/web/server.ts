@@ -11,6 +11,8 @@ import {
   computeClusterOverlay,
   getClusterView,
   getGraphSummary,
+  getGraphRollup,
+  type GraphRollupOptions,
   expandExternalNodes,
   getKindLabel,
   getKindRegistry,
@@ -570,6 +572,33 @@ export function createApp(
     res.json(nodes)
   })
 
+
+  app.get('/api/graph/rollup', async (req, res) => {
+    try {
+      const targetGraph = typeof req.query.ref === 'string' && multiCache
+        ? await getGraphForRef(req.query.ref, multiCache, graph) : graph
+      const list = (value: unknown): string[] | undefined => value === undefined ? undefined
+        : (Array.isArray(value) ? value : [value]).flatMap(item => {
+          if (typeof item !== 'string') throw new QueryError('Expected a comma-separated list')
+          return item.split(',').map(part => part.trim()).filter(Boolean)
+        })
+      const scalar = (value: unknown): string | undefined => {
+        if (value === undefined) return undefined
+        if (typeof value !== 'string') throw new QueryError('Expected a single query value')
+        return value
+      }
+      const sample = scalar(req.query.sample_limit)
+      if (sample !== undefined && !/^\d+$/.test(sample)) throw new QueryError('Invalid sample_limit')
+      res.json(getGraphRollup(targetGraph, {
+        groupBy: scalar(req.query.group_by) as GraphRollupOptions['groupBy'],
+        edgeTypes: list(req.query.edge_types), namespaces: list(req.query.namespaces), kinds: list(req.query.kinds),
+        fromGroup: scalar(req.query.from_group), toGroup: scalar(req.query.to_group),
+        sampleLimit: sample === undefined ? undefined : Number(sample),
+      }))
+    } catch (err) {
+      res.status(err instanceof QueryError ? 400 : 500).json({ error: String(err) })
+    }
+  })
 
   app.get('/api/graph', async (req, res) => {
     try {

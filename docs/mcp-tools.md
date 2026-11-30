@@ -29,6 +29,7 @@ read/write workflow, output formats and graph-completeness caveats.
 | Tool | Description |
 | --- | --- |
 | `get_graph_metadata` | Template names, templates in use, edge types, the kind registry (`kinds`: id, label), each namespace's kind (`namespaces`), valid enum values. Usually the first call. `edge_types_in_use` avoids traversing types that don't exist. Pass `include_static_enums: true` for valid edge types, states, stabilities and formats |
+| `get_coupling_summary` | Grouped coupling counts, boundary pairs, exact edge drill-down and architectural cycles |
 | `get_graph_summary` | Node, namespace (with counts by kind) and edge counts, orphan breakdown, diagnostics |
 | `search_nodes` | Fuzzy search of root nodes by ID, with template filters and property search. Accepts `queries: string[]` |
 | `list_nodes` | Inventory using a `filter` of `templates`, `exclude_templates`, `namespace` (first ID segment), `kind` (namespace kind, exact match), `state`, `stability` |
@@ -165,3 +166,32 @@ and removes shortcuts only when a surviving path of at least two hops exists.
 Parallel direct types alone do not replace one another; unknown edge types remain.
 Structural node templates are excluded by default unless templates or exclusions
 are explicitly selected. Structural, hidden and removed edges are always omitted.
+
+### `get_coupling_summary`
+
+Returns `groups`, directed cross-group `pairs`, and non-trivial strongly connected
+components (`sccs`, arrays of group IDs). Choose `group_by`: `namespace` (default),
+`kind`, or `template`. Optional `namespaces` and `kinds` arrays intersect to scope
+participating nodes; `edge_types` narrows live visible edges. Structural, hidden,
+removed and unresolved-endpoint edges do not contribute.
+
+Groups include node/template counts, internal edge counts, inbound/outbound
+cross-group edge counts and instability (outbound / total boundary edges, zero
+for isolated groups). Namespace groups include their kind. Pairs include total
+counts, counts by edge type and a bidirectional flag. SCCs follow authored edge
+direction; singleton self-loops are internal and no topological order is returned.
+
+Pass both `from_group` and `to_group` for exact directed boundary edges (in the
+matching pair and the top-level `edges` list, empty for unknown groups).
+`sample_limit` is a non-negative integer: zero/default omits samples; a positive
+value returns up to that many edges per pair from adjacency traversal order.
+Exact drill-down is unlimited. Groups, pairs, count keys and SCCs are sorted
+lexically; returned edge lists are sorted by ID. Aggregation and SCC traversal
+are O(V + E), with presentation sorting accounted for separately.
+
+Compaction preserves user-defined keys in `countsByTemplate` and `countsByEdgeType`.
+Accepts `branch`, `format` and `compact_keys` (also `compact`). Without a branch,
+reads reflect the active working session; selecting that session's branch does
+too. HTTP parity is available at `GET /api/graph/rollup`, with the same option
+names except `ref` selects a branch, list parameters accept commas or repetitions,
+and the response is JSON. Invalid rollup options return HTTP 400.

@@ -76,6 +76,9 @@ const COMPACT_KEY_MAP: Record<string, string> = {
   extends: 'ex',
 }
 
+// These objects are dictionaries keyed by user-defined names, not response fields.
+const DATA_DICTIONARIES = new Set(['properties', 'countsByTemplate', 'countsByEdgeType'])
+
 export function compactKeys(value: unknown): unknown {
   if (Array.isArray(value)) {
     return value.map(item => compactKeys(item))
@@ -87,8 +90,8 @@ export function compactKeys(value: unknown): unknown {
   return Object.fromEntries(
     Object.entries(value as Record<string, unknown>).map(([key, child]) => [
       COMPACT_KEY_MAP[key] ?? key,
-      // `properties` values are user-authored data; compact envelope keys only.
-      key === 'properties' ? child : compactKeys(child),
+      // Preserve dictionary keys even when a name matches a compact field alias.
+      DATA_DICTIONARIES.has(key) ? child : compactKeys(child),
     ]),
   )
 }

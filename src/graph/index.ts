@@ -1004,3 +1004,5 @@ export function getNamespaces(graph: Graph): Map<string, Namespace> {
   }
   return namespaces
 }
+
+export { getGraphRollup, type GraphRollupOptions, type GraphRollup, type RollupGroup, type RollupPair } from './rollup.js'
