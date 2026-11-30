@@ -2278,7 +2278,7 @@ button {
 
 .relation-row {
   display: grid;
-  grid-template-columns: minmax(84px, max-content) minmax(0, max-content) minmax(0, 1fr) max-content 64px;
+  grid-template-columns: minmax(84px, max-content) minmax(0, max-content) minmax(0, 1fr) max-content max-content;
   gap: 10px;
   align-items: center;
   padding: 6px 0;
@@ -2352,7 +2352,7 @@ button {
 
 @media (max-width: 640px) {
   .relation-row {
-    grid-template-columns: minmax(0, max-content) minmax(0, 1fr) 64px;
+    grid-template-columns: minmax(0, max-content) minmax(0, 1fr) max-content;
   }
 
   .relation-row > .relation-target {

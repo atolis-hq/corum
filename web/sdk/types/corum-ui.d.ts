@@ -132,7 +132,7 @@ declare module 'corum:ui' {
   export const LoadingPanel: Component<{ message?: string; className?: string; style?: PanelStyle; innerStyle?: PanelStyle }>
   export const EmptyState: Component<{ className?: string; children?: unknown }>
   /** Aligned relationship row: tag, template badge, target with sub-path, metadata and a fixed actions track. */
-  export const RelationRow: Component<{ tag: string; edgeType?: string; template?: string; templateName?: string; badge?: unknown; name: string; subPath?: string; meta?: unknown; actions?: unknown; onActivate?: () => void; title?: string; testId?: string; compact?: boolean; derived?: boolean }>
+  export const RelationRow: Component<{ tag: string; edgeType?: string; template?: string; templateName?: string; badge?: unknown; name: string; subPath?: string; meta?: unknown; actions?: unknown; nodeId?: string; onActivate?: () => void; title?: string; testId?: string; compact?: boolean; derived?: boolean }>
   export const RelationList: Component<{ label?: string; className?: string; children?: unknown }>
   export const PropertyValue: Component<{ value: unknown; onNavigate?: (id: string) => void }>
   export const PropertiesTable: Component<{

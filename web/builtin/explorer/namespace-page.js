@@ -43,8 +43,9 @@ function EdgeList({ title, edges, endpoint, graph, error, linkProps }) {
               template=${node?.template}
               templateName=${template ? templateLabel(template) : node?.template}
               name=${getDisplayName(id)}
-              subPath=${id}
+              subPath=${node?.namespace ?? id.split('.')[0]}
               title=${id}
+              nodeId=${id}
               meta=${node && html`<${StateTag} state=${node.state} /><${StabilityTag} stability=${node.stability} />`}
               actions=${html`<${NodeLinks} nodeId=${id} surface="relations" />`}
               onActivate=${() => linkProps.onOpen(id)}

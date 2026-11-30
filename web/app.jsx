@@ -758,6 +758,7 @@ function ConnectionRow({ group, rootId, nodeMap, templateMap, onNavigate }) {
       templateName={tmpl?.ui?.displayName ?? node?.template ?? '?'}
       name={remoteId.split('.').pop()}
       title={remoteId}
+      nodeId={remoteId}
       onActivate={() => onNavigate(remoteId)}
       meta={(via || node) && (
         <>

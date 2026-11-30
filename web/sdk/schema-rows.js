@@ -60,6 +60,7 @@ function LineageEntry({ link, fromFieldId, templates }) {
       subPath=${local ? `.${link.fieldName}` : link.path}
       meta=${link.extractedFrom && html`<span className="mono mono-meta dim">${link.extractedFrom}</span>`}
       actions=${!local && html`<${NodeLinks} nodeId=${link.rootId} surface="relations" />`}
+      nodeId=${link.rootId}
       onActivate=${activate}
     />
   `;
