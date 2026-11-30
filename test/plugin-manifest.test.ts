@@ -56,7 +56,7 @@ describe('parsePluginManifest', () => {
     const { manifest, errors } = parsePluginManifest('id: a\nversion: 1.0.0\nengines: { corum: "*" }\nmain: index.js\n')
     assert.deepEqual(errors, [])
     assert.deepEqual(manifest?.requires.templates, [])
-    assert.deepEqual(manifest?.contributes, { pages: [], nodeActions: [], themes: [], layouts: [] })
+    assert.deepEqual(manifest?.contributes, { pages: [], nodeActions: [], namespaceActions: [], themes: [], layouts: [] })
   })
 
   describe('contributes.themes', () => {
@@ -218,4 +218,18 @@ describe('parsePluginManifest', () => {
     assert.equal(parsePluginManifest('- a\n- b\n').manifest, null)
     assert.equal(parsePluginManifest('').manifest, null)
   })
+})
+
+describe('namespace actions', () => {
+  const manifest = 'id: demo\nversion: 1.0.0\nengines: { corum: ">=0.1.0" }\nmain: index.js\ncontributes:\n  pages: [{ id: map, title: Map, mount: mount }]\n  namespaceActions: '
+  it('accepts namespace actions with optional fields', () => {
+    const result = parsePluginManifest(manifest + '[{ id: map, label: Map, page: map, appliesToKinds: [component], param: component, icon: star }]')
+    assert.deepEqual(result.errors, [])
+    assert.equal(result.manifest?.contributes.namespaceActions[0].param, 'component')
+  })
+  for (const action of ['nope', '[null]', '[{}]', '[{ id: x, label: X, page: missing }]', '[{ id: x, label: X, page: map, appliesToKinds: nope }]', '[{ id: x, label: X, page: map, param: "" }]', '[{ id: x, label: X, page: map, icon: [] }]']) {
+    it('rejects invalid namespace actions: ' + action, () => {
+      assert.equal(parsePluginManifest(manifest + action).manifest, null)
+    })
+  }
 })

@@ -24,7 +24,17 @@ declare module 'corum:ui' {
     detail?: boolean
   }
 
-  /** A node action contributed by a plugin, as authored under `contributes.nodeActions`. */
+  /** A namespace action contributed under `contributes.namespaceActions`. */
+  export interface PluginNamespaceAction {
+    id: string
+    label: string
+    icon?: string
+    appliesToKinds?: string[]
+    page: string
+    param?: string
+  }
+
+  /** A node action contributed under `contributes.nodeActions`. */
   export interface PluginNodeAction {
     id: string
     label: string
@@ -43,7 +53,7 @@ declare module 'corum:ui' {
     engines: { corum: string }
     requires?: { templates?: string[] }
     main: string
-    contributes?: { pages?: PluginPage[]; nodeActions?: PluginNodeAction[] }
+    contributes?: { pages?: PluginPage[]; nodeActions?: PluginNodeAction[]; namespaceActions?: PluginNamespaceAction[] }
   }
 
   /** Parsed host route. */
@@ -100,6 +110,7 @@ declare module 'corum:ui' {
     }
     navigate(hash: string): void
     hrefForNode(id: string, options?: NodeLinkOptions): string
+    namespaceLinks(namespace: string, kind: string): NodeLink[]
     nodeLinks(id: string): NodeLinks
     openNode(id: string, options?: NodeLinkOptions): void
     hrefForPage(params?: ApiParams, options?: { page?: string }): string

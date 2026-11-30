@@ -45,7 +45,7 @@ one again. Enabling does not bypass version or template requirements.
 Configuration applies to everyone using this graph, with no per-user toggle.
 
 The built-in Graph page has ID `graph`. Disabling it removes its navigation
-entry and its "View in graph" node actions. The built-in Explorer has ID
+entry and its "View in graph" node actions, along with any namespace actions it contributes. The built-in Explorer has ID
 `explorer`. Disabling it removes its navigation entry and the namespace tree
 beside node pages; the Dashboard and the generic node pages (`#/node?id=…`)
 keep working. The Dashboard is a host feature and cannot be disabled through
@@ -94,6 +94,26 @@ as described here, or use development mode below. Development plugins
 (`corum web --plugin-dir`) load from local disk for any graph source;
 registered custom plugins on Git sources are covered by #168. SDK type declarations are shipped; see
 [Type checking and editor support](#type-checking-and-editor-support).
+
+With `CORUM_FILE_WATCHER=true`, saving `.js`, `.mjs` or `.css` inside a registered standalone plugin directory refreshes asset revisions and reloads connected browsers without reloading graph data.
+
+## Namespace actions
+
+Declare `contributes.namespaceActions` to add quick action links beside Explorer's namespace heading and kind pill:
+
+```yaml
+contributes:
+  pages:
+    - { id: map, title: Map, mount: mount }
+  namespaceActions:
+    - { id: namespace-map, label: View namespace map, icon: network, appliesToKinds: [component], page: map, param: component }
+```
+
+Each `PluginNamespaceAction` requires `id`, `label` and `page` (a page declared by the same plugin). `icon`, `param` and `appliesToKinds` are optional. Kinds match the namespace's resolved kind, defaulting to `component`. An omitted or empty list, or a list containing `*`, matches all kinds. Only enabled plugins contribute links.
+
+Links preserve the viewed branch and pass the namespace as the query value. `param` defaults to `namespace`; the example explicitly uses `component`. The route is `#/<branch?>/p/<pluginId>/<page>?<param>=<namespace>`, with query values and branch encoded.
+
+`ctx.namespaceLinks(namespace, kind)` returns `NodeLink[]` for matching enabled contributions, including labels, icons and hrefs. Custom namespace views can render these with the standard `quick-links` and `quick-link` classes.
 
 ## Development mode
 

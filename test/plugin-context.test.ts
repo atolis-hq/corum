@@ -193,3 +193,22 @@ describe('ctx.nodeLinks', () => {
     assert.deepEqual(links.menu.actions.map((link: { id: string }) => link.id), ['other'])
   })
 })
+
+describe('ctx.namespaceLinks', () => {
+  it('matches kinds, defaults params, excludes disabled plugins and preserves branch context', () => {
+    const { ctx, registry, update, state } = setup()
+    const actions = [
+      { id: 'all', label: 'All', page: 'home' },
+      { id: 'empty', label: 'Empty', page: 'home', appliesToKinds: [] },
+      { id: 'wild', label: 'Wildcard', page: 'home', appliesToKinds: ['*'] },
+      { id: 'component', label: 'Component', page: 'home', appliesToKinds: ['component'], param: 'component' },
+      { id: 'journey', label: 'Journey', page: 'home', appliesToKinds: ['journey'] },
+    ]
+    for (const status of ['enabled', 'disabled']) registry.registerPlugin({ id: status, status, manifest: { contributes: { namespaceActions: actions } } })
+    update({ ...state, viewingRef: 'feature/map' })
+    const links = ctx.namespaceLinks('orders & billing', 'component')
+    assert.deepEqual(links.map((link: { id: string }) => link.id), ['all', 'empty', 'wild', 'component'])
+    assert.equal(links[0].href, '#/feature%2Fmap/p/enabled/home?namespace=orders+%26+billing')
+    assert.equal(links[3].href, '#/feature%2Fmap/p/enabled/home?component=orders+%26+billing')
+  })
+})

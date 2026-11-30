@@ -1,5 +1,5 @@
 /* Generic namespace overview: owned nodes plus inbound and outbound edges. Knows nothing about specific kinds. */
-import { html, getDisplayName, kindColour, hrefForExplorerView, RelationRow, StateTag, StabilityTag } from 'corum:ui'
+import { html, Icon, getDisplayName, kindColour, hrefForExplorerView, RelationRow, StateTag, StabilityTag } from 'corum:ui'
 import { useApi, useCtx, NodeLinks } from 'corum:ui/react'
 import { namespaceEdges } from './nav.js'
 
@@ -92,6 +92,13 @@ export function NamespacePage() {
       <div style=${{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6, flexWrap: 'wrap' }}>
         <h1 style=${{ margin: 0 }}>${namespace}</h1>
         <span className="explorer-kind-pill node-coloured" style=${{ '--node-colour': kindColour(kind) }}>${kindLabel}</span>
+        <span className="quick-links">
+          ${ctx.namespaceLinks(namespace, kind).map(link => html`
+            <a key=${link.key} className="quick-link" href=${link.href} title=${link.label} aria-label=${link.label}>
+              <${Icon} name=${link.icon ?? 'link'} size=${12} />
+            </a>
+          `)}
+        </span>
       </div>
       <div className="label-sm" style=${{ marginBottom: 16 }}>Namespace · ${owned.length} ${owned.length === 1 ? 'node' : 'nodes'}</div>
 

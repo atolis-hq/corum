@@ -88,6 +88,10 @@ export function createPluginContext(env, initialState, onError) {
     navigate: hash => env.navigate(hash),
     hrefForNode,
     nodeLinks,
+    namespaceLinks: (namespace, kind) => env.registry.namespaceActionsFor(kind).map(action => linkOf(
+      `${action.pluginId}/${action.id}`, action,
+      env.hrefForAction(action, namespace, { branch: state.viewingRef }), action.icon ?? null,
+    )),
     openNode: (id, opts) => env.navigate(hrefForNode(id, opts)),
     hrefForPage: (params, opts = {}) => env.buildRoute({
       pathname: `/p/${env.pluginId}/${opts.page ?? env.pageId}`,

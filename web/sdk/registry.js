@@ -107,6 +107,13 @@ export function createRegistry() {
       const keys = new Set(matchKeys)
       return allPages().filter(page => page.opens.some(key => keys.has(key)))
     },
+    namespaceActionsFor(kind) {
+      return enabled()
+        .flatMap(entry => (entry.manifest?.contributes?.namespaceActions ?? []).map(action => ({
+          ...action, pluginId: entry.id, param: action.param ?? 'namespace',
+        })))
+        .filter(action => !action.appliesToKinds?.length || action.appliesToKinds.some(key => key === '*' || key === kind))
+    },
     nodeActionsFor(matchKeys) {
       const keys = new Set(matchKeys)
       return enabled()
