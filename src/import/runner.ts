@@ -1,7 +1,7 @@
 import { parse as parseYaml } from 'yaml'
 import path from 'node:path'
 import { loadGraph } from '../loader/index.js'
-import { isStructuralEdgeType } from '../graph/index.js'
+import { isOwnedDescendant, isStructuralEdgeType } from '../graph/index.js'
 import { serializeGraph } from '../writer/graph-writer.js'
 import { getAdapter } from '../adapters/index.js'
 import { reconcileEdges, diffNodes, detectPossibleRenames, resolveIncomingAliases } from '../reconcile/index.js'
@@ -344,6 +344,15 @@ export async function runImport(
   // inline → standalone by this run.
   const promotions = detectSchemaPromotions(priorNodes, newlyCreatedSchemaIds)
   rewritePromotedSchemaEdges(graph, promotions, allDiagnostics)
+  // Owned children omit extractedFrom on disk, so ordinary source reconciliation
+  // cannot retire all prior inline copies after a save/load round-trip.
+  for (const { oldPrefix } of promotions) {
+    for (const [id, node] of graph.nodesById) {
+      if (id === oldPrefix || isOwnedDescendant(graph, id, oldPrefix)) {
+        graph.nodesById.set(id, { ...node, state: 'removed' })
+      }
+    }
+  }
 
   // Retry every pending edge in the graph (all sources) now that this run's nodes and IDs are in.
   {

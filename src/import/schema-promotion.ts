@@ -119,6 +119,7 @@ function removeEdge(graph: Graph, edge: Edge): void {
 }
 
 function addEdge(graph: Graph, edge: Edge): void {
+  if (graph.edgesByFrom.get(edge.from)?.some(existing => existing.id === edge.id)) return
   graph.edgesByFrom.set(edge.from, [...(graph.edgesByFrom.get(edge.from) ?? []), edge])
   graph.edgesByTo.set(edge.to, [...(graph.edgesByTo.get(edge.to) ?? []), edge])
 }

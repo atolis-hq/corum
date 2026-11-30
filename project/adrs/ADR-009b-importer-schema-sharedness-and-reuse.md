@@ -10,7 +10,7 @@
 
 ## Context and Problem Statement
 
-Import adapters (OpenAPI, AsyncAPI) decide per spec document whether each named schema becomes a **standalone** `{component}.Schema.{name}` cluster or is **inlined** into the referencing root's cluster (`{rootId}.schemas.{name}`). The current rule is a per-document usage count: referenced by 2+ operations (directly or transitively via a shared schema) → standalone; referenced by exactly one → inlined.
+Import adapters (OpenAPI, AsyncAPI) decide per spec document whether each named schema becomes a **standalone** `{component}.Schema.{name}` cluster or is **inlined** into the referencing root's cluster (`{rootId}.schemas.{name}`). The current rule is a per-document usage count: referenced by 2+ operations (directly or transitively through component schemas) → standalone; referenced by exactly one → inlined.
 
 The two representations produce structurally different graphs — different node identities, different ownership, different edges (containment vs `uses-type` reference), different lineage anchors. Because sharedness is computed per document in isolation, the same logical schema can end up represented **both ways**:
 
@@ -66,3 +66,7 @@ The policy applies uniformly to OpenAPI and AsyncAPI adapters. In practice Async
 - The same logical schema can no longer exist as both a standalone node and an inline copy after imports converge; branch comparison and lineage see one identity.
 - Sharedness is sticky: identity changes happen at most once per schema (inline → standalone) and are accompanied by a full edge rewrite.
 - Graphs that never hit the mixed-representation case are byte-identical to today's output.
+
+### OpenAPI compatibility note
+
+OpenAPI imports now count transitive uses through single-use response and request wrappers. On first re-import, affected shared schemas move from endpoint-owned inline IDs to standalone IDs; rule (4) rewrites edges from all prior inline copies.

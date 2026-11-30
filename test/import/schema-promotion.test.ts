@@ -201,3 +201,18 @@ it('warns rather than redirecting a promoted field to an independent root with t
   assert.deepEqual(graph.edgesByFrom.get(field.id), [edge])
   assert.equal(graph.edgesByFrom.get(independent.id), undefined)
 })
+
+it('deduplicates converging promotion edges in both in-memory indexes', () => {
+  const oldRoots = ['orders.APIEndpoint.GetOrder.schemas.OrderItem', 'orders.APIEndpoint.ListOrders.schemas.OrderItem']
+  const target = 'orders.Schema.OrderItem'
+  const source = 'orders.DomainModel.order'
+  const graph = makeGraph([
+    ...oldRoots.flatMap(root => [makeNode(root, 'removed'), makeNode(root + '.fields.id', 'removed')]),
+    makeNode(target), makeNode(target + '.fields.id'), makeNode(source),
+  ], oldRoots.map(root => makeEdge(source, root + '.fields.id')))
+  const diagnostics: Diagnostic[] = []
+  rewritePromotedSchemaEdges(graph, oldRoots.map(oldPrefix => ({ oldPrefix, newPrefix: target })), diagnostics)
+  assert.deepEqual(diagnostics, [])
+  assert.equal(graph.edgesByFrom.get(source)?.length, 1)
+  assert.equal(graph.edgesByTo.get(target + '.fields.id')?.length, 1)
+})

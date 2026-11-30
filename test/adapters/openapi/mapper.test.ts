@@ -673,3 +673,67 @@ describe('mapDocument — shape-drift warning on reuse (ADR-009b rule 2)', () =>
     assert.ok(!diagnostics.some(d => /shape drift|field set differs/i.test(d.message)))
   })
 })
+
+describe('mapDocument — transitive operation usage', () => {
+  const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` })
+  function wrappedDoc(twoOperations: boolean): OpenAPIV3.Document {
+    const response = (name: string) => ({
+      responses: { '200': { description: 'OK', content: { 'application/json': { schema: ref(name) } } } },
+    })
+    return {
+      openapi: '3.0.3',
+      info: { title: 'Orders', version: '1' },
+      paths: {
+        '/orders/one': { get: { operationId: 'GetOrder', ...response('GetOrderResponse') } },
+        ...(twoOperations ? { '/orders': { get: { operationId: 'ListOrders', ...response('ListOrdersResponse') } } } : {}),
+      },
+      components: { schemas: {
+        GetOrderResponse: { type: 'object', properties: {
+          data: { allOf: [ref('OrderItem')] },
+          repeated: ref('OrderItem'),
+        } },
+        ListOrdersResponse: { type: 'object', properties: {
+          data: { type: 'array', items: ref('OrderItem') },
+        } },
+        OrderItem: { type: 'object', properties: { id: { type: 'string' }, total: { type: 'number' } } },
+      } },
+    }
+  }
+
+  it('shares a schema behind distinct private wrappers and registers standalone source IDs', () => {
+    const { nodes, sourceIds } = mapDocument(wrappedDoc(true), ENTRY, PACK_CONFIG)
+    assert.ok(nodes.some(n => n.id === 'orders.Schema.OrderItem'))
+    for (const name of ['GetOrder', 'ListOrders']) {
+      assert.ok(!nodes.some(n => n.id === `orders.APIEndpoint.${name}.schemas.OrderItem`))
+    }
+    for (const suffix of ['', '/id', '/total']) {
+      assert.ok(sourceIds?.some(s => s.id === `openapi:orders/schema/OrderItem${suffix}`
+        && s.target === 'orders.Schema.OrderItem' + (suffix ? '.fields.' + suffix.slice(1) : '')))
+    }
+  })
+
+  it('counts repeated transitive paths from one operation only once', () => {
+    const { nodes } = mapDocument(wrappedDoc(false), ENTRY, PACK_CONFIG)
+    assert.ok(!nodes.some(n => n.id === 'orders.Schema.OrderItem'))
+    assert.ok(nodes.some(n => n.id === 'orders.APIEndpoint.GetOrder.schemas.OrderItem'))
+  })
+
+  for (const composition of ['allOf', 'oneOf', 'anyOf', 'additionalProperties'] as const) {
+    it(`follows ${composition} and cyclic references without overcounting`, () => {
+      const doc = wrappedDoc(false)
+      const schemas = doc.components!.schemas!
+      schemas.OrderItem = { type: 'object', [composition]: composition === 'additionalProperties' ? ref('Cycle') : [ref('Cycle')] }
+      schemas.Cycle = { type: 'object', properties: { back: ref('OrderItem') } }
+      const single = mapDocument(doc, ENTRY, PACK_CONFIG)
+      assert.ok(!single.nodes.some(n => n.id === 'orders.Schema.Cycle'))
+      doc.paths['/orders/two'] = { post: {
+        operationId: 'Second',
+        requestBody: { content: { 'application/json': { schema: ref('Cycle') } } },
+        responses: {},
+      } }
+      const shared = mapDocument(doc, ENTRY, PACK_CONFIG)
+      assert.ok(shared.nodes.some(n => n.id === 'orders.Schema.OrderItem'))
+      assert.ok(shared.nodes.some(n => n.id === 'orders.Schema.Cycle'))
+    })
+  }
+})
