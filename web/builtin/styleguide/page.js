@@ -2,7 +2,7 @@
    contract (or this plugin's styleguide-* namespace), so the contract tests can prove each one is styled and used.
    Token and class lists come from ./contract.js, generated from web/sdk/tokens.json and classes.json. */
 import React, { useEffect, useState } from 'react'
-import { html, Icon, EmptyState, StateTag, StabilityTag, Chip, TemplateBadge, edgeTypeStyle, templateColourStyle } from 'corum:ui'
+import { html, Icon, EmptyState, StateTag, StabilityTag, Chip, TemplateBadge, RelationRow, RelationList, edgeTypeStyle, templateColourStyle } from 'corum:ui'
 import { useApi } from 'corum:ui/react'
 import { CLASSES, CONTRACT_VERSION, TOKENS } from './contract.js'
 
@@ -282,6 +282,21 @@ function Components() {
             <span className="label-sm">icon-sized, icon-fixed</span>
           </div>
           <div className="empty-state">empty-state: nothing to show.</div>
+        </div>
+      </div>
+      <div className="card">
+        <div className="card-head">Relation rows and lineage</div>
+        <div className="card-body content">
+          <${RelationList} label="relation-row">
+            <${RelationRow} tag="calls" edgeType="calls" template="RestAPI" templateName="REST API" name="createOrder" subPath=".Id" meta=${html`<${StateTag} state="agreed" />`} onActivate=${() => {}} />
+            <${RelationRow} compact derived tag="derived from" template="DomainModel" templateName="Domain Model" name="order" subPath=".Amount" />
+          <//>
+          <div className="relation-row"><span className="tag">tag</span><span></span><span className="label-sm">relation-row (raw markup)</span><span></span><span></span></div>
+          <div className="styleguide-row">
+            <button type="button" className="lineage-pill" aria-expanded="false"><span>← 2</span><span className="label-sm">·</span><span>→ 2</span><${Icon} name="caret-right" size=${10} /></button>
+            <span className="label-sm">lineage-pill</span>
+          </div>
+          <div className="lineage-tray"><span className="label-sm">lineage-tray</span></div>
         </div>
       </div>
     <//>

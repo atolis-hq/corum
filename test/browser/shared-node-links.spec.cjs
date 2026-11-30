@@ -34,6 +34,13 @@ async function branches(page) {
   });
 }
 
+async function openAllLineage(scope) {
+  const pills = scope.locator('.lineage-pill');
+  await expect(pills.first()).toBeVisible();
+  const count = await pills.count();
+  for (let i = 0; i < count; i++) await pills.nth(i).click();
+}
+
 for (const overlay of [false, true]) {
   for (const explorer of [false, true]) {
     test(`schema references on host node pages stay in the Explorer and keep the branch${explorer ? ' (explicit view)' : ''}${overlay ? ' with overlays' : ''}`, async ({ page }) => {
@@ -44,7 +51,8 @@ for (const overlay of [false, true]) {
         await page.locator('.branch-seg-item', { hasText: 'Consolidated' }).click();
         await loaded;
       }
-      const link = page.locator('.schema-card a.node-ref-link').filter({ hasText: 'order-placed' }).first();
+      await openAllLineage(page.locator('.schema-card'));
+      const link = page.locator(`.schema-card .lineage-tray a.node-ref-link[href*="id=${TARGET}"]`).first();
       const destination = `#/feature%2Flinks/node?id=${TARGET}&view=explorer`;
       await expect(link).toHaveAttribute('href', destination);
       await link.click();
@@ -58,7 +66,8 @@ for (const overlay of [false, true]) {
 test('plugin SchemaCard references use normal branch-aware resolution', async ({ page }) => {
   await branches(page);
   await page.goto(`/#/feature%2Flinks/p/ok/home?id=${MODEL}`);
-  const link = page.getByTestId('ok-schema').locator('a.node-ref-link').filter({ hasText: 'order-placed' }).first();
+  await openAllLineage(page.getByTestId('ok-schema'));
+  const link = page.getByTestId('ok-schema').locator(`.lineage-tray a.node-ref-link[href*="id=${TARGET}"]`).first();
   await expect(link).toHaveAttribute('href', `#/feature%2Flinks/p/claim-solo/home?id=${TARGET}`);
   await link.click();
   await expect(page.getByTestId('plugin-claim-solo')).toBeVisible();

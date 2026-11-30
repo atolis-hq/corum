@@ -78,23 +78,46 @@ export function fieldRequirement(properties) {
 export function fieldCardinality(properties) {
   return properties?.collection ?? 'one';
 }
-export function fieldDetails(properties, compact = false) {
-  const parts = [];
-  const ref = properties?.['$ref'];
-  if (ref) parts.push(`ref ${refName(ref, compact)}`);
-  if (properties?.description) parts.push(properties.description);
-  return parts.length > 0 ? parts.join(' · ') : '-';
+export function fieldDescription(properties) {
+  return properties?.description ?? '';
 }
-export function linkSummary(edge, fieldId) {
-  const outgoing = edge.from === fieldId;
-  const otherNodeId = outgoing ? edge.to : edge.from;
-  const direction = outgoing ? '->' : '<-';
-  const relation = edge.type === 'maps-to' ? '' : `${edge.type} `;
+const LINEAGE_TYPES = new Set(['maps-to', 'derived-from']);
+/* Field lineage normalised by data flow. maps-to is authored source -> target (with the flow) while
+   derived-from is authored computed -> input (against it), so the two are oriented separately:
+   upstream = incoming maps-to + outgoing derived-from; downstream = outgoing maps-to + incoming derived-from. */
+export function lineageLinks(edges, fieldId) {
+  const upstream = [];
+  const downstream = [];
+  for (const edge of edges ?? []) {
+    if (!LINEAGE_TYPES.has(edge.type)) continue;
+    const outgoing = edge.from === fieldId;
+    if (!outgoing && edge.to !== fieldId) continue;
+    const otherId = outgoing ? edge.to : edge.from;
+    const isMap = edge.type === 'maps-to';
+    const isUpstream = isMap ? !outgoing : outgoing;
+    const relation = isMap
+      ? (outgoing ? 'maps to' : 'copied from')
+      : (outgoing ? 'derived from' : 'derives');
+    const entry = { edge, otherId, relation, derived: !isMap, ...fieldLocation(otherId), extractedFrom: edge.extractedFrom };
+    (isUpstream ? upstream : downstream).push(entry);
+  }
+  return { upstream, downstream };
+}
+/* Where a field id lives: owning root node, template, namespace and Schema.Field path. */
+export function fieldLocation(fieldId) {
+  const rootId = clusterNodeId(fieldId);
+  const segments = rootId.split('.');
+  const rootName = segments[segments.length - 1];
+  const schemaName = fieldSchemaName(fieldId);
+  const fieldName = fieldLocalName(fieldId);
   return {
-    direction,
-    label: `${relation}${fieldLocalName(otherNodeId)}`,
-    targetNodeId: clusterNodeId(otherNodeId),
-    title: otherNodeId
+    rootId,
+    rootName,
+    namespace: segments.length > 1 ? segments[0] : '',
+    template: segments.length > 2 ? segments[1] : '',
+    schemaName,
+    fieldName,
+    path: schemaName && schemaName === rootName ? `.${fieldName}` : `${schemaName ?? ''}.${fieldName}`,
   };
 }
 export function localEnumName(nodeId) {

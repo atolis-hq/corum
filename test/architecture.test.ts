@@ -199,7 +199,7 @@ describe('architecture: manifests and SDK surface', () => {
 
   // Adding or removing an SDK export is a compatibility promise to every plugin author.
   const SDK_UI_EXPORTS = [
-    'BrandMark', 'Chip', 'EmptyState', 'ErrorPanel', 'Icon', 'LoadingPanel', 'PropertiesTable', 'PropertyValue', 'SchemaCard', 'StabilityTag', 'StateTag', 'TemplateBadge',
+    'BrandMark', 'Chip', 'EmptyState', 'ErrorPanel', 'Icon', 'LoadingPanel', 'PropertiesTable', 'PropertyValue', 'RelationList', 'RelationRow', 'SchemaCard', 'StabilityTag', 'StateTag', 'TemplateBadge',
     'createRegistry', 'edgeTypeStyle', 'getDisplayName', 'hrefForAction', 'hrefForExplorerView', 'hrefForNode', 'html', 'isPageAvailable', 'kindColour', 'matchKeysFor',
     'navigate', 'owningRoot', 'resolveNodeTarget', 'templateColourStyle',
   ]

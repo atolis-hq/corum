@@ -15,8 +15,8 @@ const { hrefForNode, hrefForExplorerView } = await load('web/sdk/resolve-node.js
 it('shared property and schema references use the supplied resolver with and without a branch', () => {
   const registry = createRegistry()
   const target = 'orders.DomainEvent.placed'
-  const field = { id: 'orders.Schema.order.fields.id', properties: {}, state: 'proposed' }
-  const model = { fieldsBySchema: new Map([['orders.Schema.order', [field]]]) }
+  const field = { id: 'orders.Schema.order.fields.id', properties: { $ref: { nodeId: target, display: 'Placed' } }, state: 'proposed' }
+  const model = { fieldsBySchema: new Map([['orders.Schema.order', [field]]]), schemasByName: new Map() }
   for (const branch of [undefined, 'feature/links']) {
     for (const explorer of [false, true]) {
       const calls: string[] = []
@@ -28,7 +28,7 @@ it('shared property and schema references use the supplied resolver with and wit
       const expected = branch ? '#/feature%2Flinks/node?' : '#/node?'
       for (const markup of [
         render(PropertyValue, { value: { nodeId: target, display: 'Placed' } }),
-        render(SchemaFieldRows, { schemaNodeId: 'orders.Schema.order', model, edges: [{ id: 'edge', from: field.id, to: target, type: 'maps-to' }] }),
+        render(SchemaFieldRows, { schemaNodeId: 'orders.Schema.order', model, edges: [] }),
       ]) {
         assert.ok(markup.includes(`href="${expected}id=${target}${explorer ? '&amp;view=explorer' : ''}"`), markup)
       }

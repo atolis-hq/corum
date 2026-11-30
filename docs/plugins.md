@@ -643,7 +643,7 @@ const empty = html`<${EmptyState}>Nothing here yet.<//>`
 ```
 
 `corum:ui` exports `html` and shared components including `Icon`, `StateTag`,
-`StabilityTag`, `Chip`, `TemplateBadge`, `PropertyValue`, `PropertiesTable`,
+`StabilityTag`, `Chip`, `TemplateBadge`, `RelationRow`, `RelationList`, `PropertyValue`, `PropertiesTable`,
 `SchemaCard` and `BrandMark`, plus the helpers `getDisplayName(id)` (the last
 segment of a node ID) and `kindColour(kind)` (a stable colour per node kind, as a
 `var(--kind-N)` token reference). Pack colours reach plugins as custom properties:

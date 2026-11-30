@@ -32,6 +32,8 @@ const {
   kindColour,
   edgeTypeStyle,
   templateColourStyle,
+  RelationRow,
+  RelationList,
 } = window.CorumHost.sdk;
 const { CtxProvider, NodeLinks } = window.CorumHost.sdkReact;
 const hostRegistry = window.CorumHost.registry;
@@ -716,7 +718,50 @@ function DashboardPage({ nodes, templates, kinds, gitMode, viewingRef, branches,
   );
 }
 
-function EdgePanel({ inbound, outbound, allNodes, templates, onNavigate }) {
+/* Roll-ups across owned children yield several edges to the same remote node; group them so each
+   (type, remote) pair is one row, annotated with the child endpoints when more than one is involved. */
+function groupEdges(edges, remoteKey, localKey) {
+  const groups = new Map();
+  for (const edge of edges) {
+    const key = `${edge.type}\u0000${edge[remoteKey]}`;
+    if (!groups.has(key)) groups.set(key, { edge, remoteId: edge[remoteKey], locals: [] });
+    const local = edge[localKey];
+    const group = groups.get(key);
+    if (!group.locals.includes(local)) group.locals.push(local);
+  }
+  return [...groups.values()];
+}
+
+function ConnectionRow({ group, rootId, nodeMap, templateMap, onNavigate }) {
+  const { edge, remoteId, locals } = group;
+  const node = nodeMap.get(remoteId);
+  const tmpl = node ? templateMap.get(node.template) : null;
+  const children = locals.filter(id => id !== rootId).map(id => id.split('.').pop());
+  const via = locals.length > 1 && children.length > 0 ? `via ${children.join(', ')}` : null;
+  return (
+    <RelationRow
+      testId="edge-row"
+      tag={edge.type}
+      edgeType={edge.type}
+      template={node?.template}
+      templateName={tmpl?.ui?.displayName ?? node?.template ?? '?'}
+      name={remoteId.split('.').pop()}
+      title={remoteId}
+      nodeId={remoteId}
+      onActivate={() => onNavigate(remoteId)}
+      meta={(via || node) && (
+        <>
+          {via && <span className="label-sm relation-via">{via}</span>}
+          {node && <StateTag state={node.state} />}
+          {node && <StabilityTag stability={node.stability} />}
+        </>
+      )}
+      actions={<NodeLinks nodeId={remoteId} surface="relations" />}
+    />
+  );
+}
+
+function EdgePanel({ inbound, outbound, allNodes, templates, onNavigate, rootId }) {
   const { useState: useLocalState } = React;
   const [open, setOpen] = useLocalState(() => {
     try { return localStorage.getItem('corum:edgePanelOpen') === 'true'; } catch { return false; }
@@ -735,28 +780,9 @@ function EdgePanel({ inbound, outbound, allNodes, templates, onNavigate }) {
   const nodeMap = new Map(allNodes.map(n => [n.id, n]));
   const templateMap = new Map(templates.map(t => [t.name, t]));
 
-  function EdgeRow({ edge, linkedNodeId }) {
-    const node = nodeMap.get(linkedNodeId);
-    const tmpl = node ? templateMap.get(node.template) : null;
-    const name = linkedNodeId.split('.').pop();
-    return (
-      <div
-        data-testid="edge-row"
-        onClick={() => onNavigate(linkedNodeId)}
-        title={linkedNodeId}
-        style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8, padding: '5px 0', cursor: 'pointer' }}
-      >
-        <span className="tag edge-type-tag edge-coloured" style={edgeTypeStyle(edge.type)}>{edge.type}</span>
-        <TemplateBadge name={tmpl?.ui?.displayName ?? node?.template ?? '?'} template={node?.template} />
-        <span className="row-name">{name}</span>
-        {node && <StateTag state={node.state} />}
-        {node && <StabilityTag stability={node.stability} />}
-        <div style={{ marginLeft: 'auto' }}>
-          <NodeLinks nodeId={linkedNodeId} surface="relations" />
-        </div>
-      </div>
-    );
-  }
+  const rowProps = { rootId, nodeMap, templateMap, onNavigate };
+  const inboundGroups = groupEdges(inbound, 'from', 'to');
+  const outboundGroups = groupEdges(outbound, 'to', 'from');
 
   return (
     <div className="card connections-card" style={{ marginBottom: 16 }}>
@@ -774,14 +800,16 @@ function EdgePanel({ inbound, outbound, allNodes, templates, onNavigate }) {
         <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: 16, padding: '12px 16px' }}>
           {inbound.length > 0 && (
             <div>
-              <div className="label-xs" style={{ marginBottom: 8 }}>Inbound</div>
-              {inbound.map(edge => <EdgeRow key={edge.id} edge={edge} linkedNodeId={edge.from} />)}
+              <RelationList label="Inbound">
+                {inboundGroups.map(group => <ConnectionRow key={group.edge.id} group={group} {...rowProps} />)}
+              </RelationList>
             </div>
           )}
           {outbound.length > 0 && (
             <div>
-              <div className="label-xs" style={{ marginBottom: 8 }}>Outbound</div>
-              {outbound.map(edge => <EdgeRow key={edge.id} edge={edge} linkedNodeId={edge.to} />)}
+              <RelationList label="Outbound">
+                {outboundGroups.map(group => <ConnectionRow key={group.edge.id} group={group} {...rowProps} />)}
+              </RelationList>
             </div>
           )}
         </div>
@@ -925,11 +953,11 @@ function NodePage({ nodeId, explorerView = false, templates, templatesByName, on
     setCluster(null);
     setError(null);
     const refParam = viewingRef ? `&ref=${encodeURIComponent(viewingRef)}` : '';
-    fetch(`/api/cluster?nodeId=${encodeURIComponent(nodeId)}&includeEdges=maps-to,reads,uses-type,triggers,produces,calls,implements${refParam}${overlayParam}`, { signal: controller.signal })
+    fetch(`/api/cluster?nodeId=${encodeURIComponent(nodeId)}&includeEdges=maps-to,derived-from,reads,uses-type,triggers,produces,calls,implements${refParam}${overlayParam}`, { signal: controller.signal })
       .then(response => response.ok ? response.json() : Promise.reject(response.status))
       .then(async data => {
         if (!data.owner) return data;
-        const response = await fetch(`/api/cluster?nodeId=${encodeURIComponent(data.owner.id)}&includeEdges=maps-to,reads,uses-type,triggers,produces,calls,implements${refParam}${overlayParam}`, { signal: controller.signal });
+        const response = await fetch(`/api/cluster?nodeId=${encodeURIComponent(data.owner.id)}&includeEdges=maps-to,derived-from,reads,uses-type,triggers,produces,calls,implements${refParam}${overlayParam}`, { signal: controller.signal });
         if (!response.ok) throw response.status;
         return response.json();
       })
@@ -1046,6 +1074,7 @@ function NodePage({ nodeId, explorerView = false, templates, templatesByName, on
         allNodes={allNodes}
         templates={templates}
         onNavigate={onNavigate}
+        rootId={root.id}
       />
 
       <div className="meta-strip">

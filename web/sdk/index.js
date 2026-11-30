@@ -5,6 +5,7 @@ export { navigate, BrandMark, Icon, StateTag, StabilityTag, Chip, TemplateBadge 
 export { ErrorPanel, LoadingPanel, EmptyState } from './panels.js'
 export { PropertyValue, PropertiesTable } from './properties.js'
 export { SchemaCard } from './schema-card.js'
+export { RelationRow, RelationList } from './relations.js'
 export { createRegistry } from './registry.js'
 export { resolveNodeTarget, hrefForNode, hrefForAction, hrefForExplorerView, owningRoot, isPageAvailable } from './resolve-node.js'
 export { getDisplayName, kindColour } from './helpers.js'

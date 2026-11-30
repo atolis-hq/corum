@@ -1682,12 +1682,13 @@ describe('web server', () => {
 
     it('primitives: clusterNodeId resolves field links to cluster root', () => {
       assert.match(primitives, /function clusterNodeId\(nodeId\)/)
-      assert.match(primitives, /targetNodeId: clusterNodeId\(otherNodeId\)/)
+      assert.match(primitives, /const rootId = clusterNodeId\(fieldId\)/)
     })
 
-    it('primitives: edge links rendered with separators between multiple links', () => {
-      assert.match(primitives, /links\.map\(\(edge, index\) => \{/)
-      assert.ok(primitives.includes("${index > 0 && html`<span key=${`sep-${edge.id}`}>${' '}</span>`}"))
+    it('primitives: lineage is a collapsed summary pill with an inline tray', () => {
+      assert.match(primitives, /className="lineage-pill"/)
+      assert.match(primitives, /className="lineage-tray"/)
+      assert.match(primitives, /<div className="label-xs">Lineage<\/div>/)
     })
 
     it('app: templateDisplayName resolves ui.displayName and is used for labels', () => {
@@ -1716,7 +1717,7 @@ describe('web server', () => {
       assert.match(app, /refreshAllData\(\);\s*\};/)
       assert.match(app, /pluginsChangedOnServer\(\)/)
       assert.match(app, /refreshToken/)
-      assert.match(app, /fetch\(`\/api\/cluster\?nodeId=\$\{encodeURIComponent\(nodeId\)\}&includeEdges=maps-to,reads,uses-type,triggers,produces,calls,implements\$\{refParam\}\$\{overlayParam\}`, \{ signal: controller.signal \}\)/)
+      assert.match(app, /fetch\(`\/api\/cluster\?nodeId=\$\{encodeURIComponent\(nodeId\)\}&includeEdges=maps-to,derived-from,reads,uses-type,triggers,produces,calls,implements\$\{refParam\}\$\{overlayParam\}`, \{ signal: controller.signal \}\)/)
     })
 
     it('app: SchemaCard receives the whole cluster plus included nodes as allNodes', () => {
