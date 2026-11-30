@@ -1,9 +1,10 @@
+import { templateRole } from '../sdk/graph-metadata.js'
 /* Node page scoping: a node page is about the selected node. For a non-root node the scope is the selected node plus
    its descendants; for a root node it is the whole cluster. The input is the owner's cluster as returned by
    /api/cluster ({ root, descendants, includedNodes, edges }); this module only re-shapes it (no server change). */
 
-const TYPE_TEMPLATES = new Set(['Schema', 'EnumDefinition'])
-const CONTAINER_OF = { Field: 'Schema', EnumValue: 'EnumDefinition' }
+const isData = node => ['type-container', 'enum-container'].includes(templateRole(node.template))
+const CONTAINER_OF = { field: 'type-container', value: 'enum-container' }
 
 /* Edge classification against a scope (a Set of node ids): inbound when only `to` is in scope, outbound when only
    `from` is. Edges with both or neither end in scope are omitted. `types` limits which edge types are considered. */
@@ -82,20 +83,20 @@ export function scopeClusterToNode(cluster, nodeId) {
   for (const id of otherEnds) {
     let node = clusterNodes.get(id)
     const visited = new Set()
-    while (node && !visited.has(node.id) && !TYPE_TEMPLATES.has(node.template)) {
+    while (node && !visited.has(node.id) && !isData(node)) {
       visited.add(node.id)
       node = clusterNodes.get(node.parentId)
     }
-    if (!node || !TYPE_TEMPLATES.has(node.template)) continue
+    if (!node || !isData(node)) continue
     if (scopeIds.has(node.id) || ancestorIds.has(node.id) || includedIds.has(node.id)) continue
     includedIds.add(node.id)
     siblingTypeIds.add(node.id)
     includedNodes.push(node)
   }
 
-  const containerTemplate = CONTAINER_OF[selected.template]
+  const containerTemplate = CONTAINER_OF[templateRole(selected.template)]
   const container = containerTemplate
-    ? [...ancestors].reverse().find(node => node.template === containerTemplate) ?? null
+    ? [...ancestors].reverse().find(node => templateRole(node.template) === containerTemplate) ?? null
     : null
 
   return {

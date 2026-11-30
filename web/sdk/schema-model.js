@@ -1,3 +1,4 @@
+import { templateRole, edgeDefinition } from './graph-metadata.js'
 export function localSchemaName(nodeId) {
   const marker = '.schemas.';
   const idx = nodeId.indexOf(marker);
@@ -81,24 +82,19 @@ export function fieldCardinality(properties) {
 export function fieldDescription(properties) {
   return properties?.description ?? '';
 }
-const LINEAGE_TYPES = new Set(['maps-to', 'derived-from']);
-/* Field lineage normalised by data flow. maps-to is authored source -> target (with the flow) while
-   derived-from is authored computed -> input (against it), so the two are oriented separately:
-   upstream = incoming maps-to + outgoing derived-from; downstream = outgoing maps-to + incoming derived-from. */
 export function lineageLinks(edges, fieldId) {
   const upstream = [];
   const downstream = [];
   for (const edge of edges ?? []) {
-    if (!LINEAGE_TYPES.has(edge.type)) continue;
+    const def = edgeDefinition(edge.type);
+    if (def?.category !== 'lineage' || def.hidden || edge.state === 'removed') continue;
     const outgoing = edge.from === fieldId;
     if (!outgoing && edge.to !== fieldId) continue;
     const otherId = outgoing ? edge.to : edge.from;
-    const isMap = edge.type === 'maps-to';
-    const isUpstream = isMap ? !outgoing : outgoing;
-    const relation = isMap
-      ? (outgoing ? 'maps to' : 'copied from')
-      : (outgoing ? 'derived from' : 'derives');
-    const entry = { edge, otherId, relation, derived: !isMap, ...fieldLocation(otherId), extractedFrom: edge.extractedFrom };
+    const reverse = def.flow === 'reverse';
+    const isUpstream = reverse ? outgoing : !outgoing;
+    const relation = def.labels?.[outgoing ? 'outgoing' : 'incoming'] ?? edge.type;
+    const entry = { edge, otherId, relation, derived: reverse, ...fieldLocation(otherId), extractedFrom: edge.extractedFrom };
     (isUpstream ? upstream : downstream).push(entry);
   }
   return { upstream, downstream };
@@ -149,8 +145,8 @@ export function parentSchemaId(fieldNodeId) {
   return idx >= 0 ? fieldNodeId.slice(0, idx) : null;
 }
 export function buildSchemaModel(schemaNodes, allNodes) {
-  const allSchemaNodes = (allNodes ?? []).filter(n => n.template === 'Schema');
-  const allMappingNodes = (allNodes ?? []).filter(n => n.template === 'Mapping');
+  const allSchemaNodes = (allNodes ?? []).filter(n => templateRole(n.template) === 'type-container');
+  const allMappingNodes = (allNodes ?? []).filter(n => templateRole(n.template) === 'mapping');
   const schemasByName = new Map(allSchemaNodes.map(node => [localSchemaName(node.id), node]));
   const schemasById = new Map(allSchemaNodes.map(node => [node.id, node]));
   const mappingsByNodeId = new Map(allMappingNodes.map(node => [node.id, node]));
@@ -164,8 +160,8 @@ export function buildSchemaModel(schemaNodes, allNodes) {
   const fieldsBySchema = new Map();
   const referencedSchemas = new Set();
   for (const node of allNodes ?? []) {
-    if (node.template !== 'Field') continue;
-    const schemaId = parentSchemaId(node.id);
+    if (templateRole(node.template) !== 'field') continue;
+    const schemaId = node.parentId ?? parentSchemaId(node.id);
     if (!schemaId) continue;
     if (!fieldsBySchema.has(schemaId)) fieldsBySchema.set(schemaId, []);
     fieldsBySchema.get(schemaId).push(node);

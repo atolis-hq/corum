@@ -98,6 +98,7 @@ export type ClusterViewResult = {
 export type LinkedFieldsResult = {
   edges: Edge[]
   nodes: Node[]
+  expansion?: { truncated: boolean }
 }
 
 export type GraphSummary = {
@@ -406,7 +407,64 @@ export function expandExternalNodes(graph: Graph, externalIds: Iterable<string>)
     .filter((node): node is Node => node !== undefined)
 }
 
-export function getLinkedFields(graph: Graph, nodeId: string, options: { field?: string; edgeTypes?: string[] } = {}): LinkedFieldsResult {
+/** Bounded outbound type closure. Existing items are excluded from the expansion budget. */
+export function expandTypeTree(graph: Graph, startIds: Iterable<string>, options: { maxNodes?: number } = {}): { nodeIds: string[]; edges: Edge[]; truncated: boolean } {
+  const existing = new Set(startIds)
+  const dataTemplates = getDataTemplates(graph.templates)
+  const children = new Map<string, string[]>()
+  for (const node of graph.nodesById.values()) {
+    if (!node.parentId) continue
+    const list = children.get(node.parentId) ?? []
+    list.push(node.id)
+    children.set(node.parentId, list)
+  }
+  const queue = [...existing].filter(id => dataTemplates.has(graph.nodesById.get(id)?.template ?? ''))
+  const visited = new Set<string>()
+  const included = new Set<string>()
+  const fields = new Set<string>()
+  const maxNodes = Math.max(0, options.maxNodes ?? 500)
+  let added = 0
+  let truncated = false
+  for (let i = 0; i < queue.length; i++) {
+    const id = queue[i]
+    if (visited.has(id)) continue
+    visited.add(id)
+    const owned = [id]
+    for (let j = 0; j < owned.length; j++) {
+      const childId = owned[j]
+      const node = graph.nodesById.get(childId)
+      if (!node || node.state === 'removed' || included.has(childId)) continue
+      if (!existing.has(childId) && added >= maxNodes) { truncated = true; continue }
+      included.add(childId)
+      if (!existing.has(childId)) added++
+      if (templateHasRole(graph.templates, node.template, 'field') || templateHasRole(graph.templates, node.template, 'value')) fields.add(childId)
+      owned.push(...(children.get(childId) ?? []))
+      for (const edge of graph.edgesByFrom.get(childId) ?? []) {
+        if (!isLiveEdge(edge) || getEdgeTypeDef(graph, edge.type)?.category !== 'semantic') continue
+        const target = graph.nodesById.get(edge.to)
+        if (target && target.state !== 'removed' && dataTemplates.has(target.template) && !visited.has(target.id)) queue.push(target.id)
+      }
+    }
+  }
+  const edges = new Map<string, Edge>()
+  for (const id of fields) {
+    for (const edge of [...(graph.edgesByFrom.get(id) ?? []), ...(graph.edgesByTo.get(id) ?? [])]) {
+      if (isLiveEdge(edge) && isVisibleEdgeType(graph, edge.type) && getEdgeTypeDef(graph, edge.type)?.category === 'lineage') edges.set(edge.id, edge)
+    }
+  }
+  return { nodeIds: [...included], edges: [...edges.values()], truncated }
+}
+
+/** Projection for items added solely by opt-in expansion. */
+export function leanTypeNode(node: Node, rootId?: string) {
+  return { id: node.id, template: node.template, ...(node.parentId ? { parentId: node.parentId } : {}), ...(rootId ? { rootId } : {}), state: node.state, stability: node.stability, properties: node.properties }
+}
+
+export function leanTypeEdge(edge: Edge) {
+  return { id: edge.id, from: edge.from, to: edge.to, type: edge.type, state: edge.state }
+}
+
+export function getLinkedFields(graph: Graph, nodeId: string, options: { field?: string; edgeTypes?: string[]; expandTypes?: boolean } = {}): LinkedFieldsResult {
   const resolveLive = createAliasResolver(graph)
   const rootId = resolveLive(nodeId)
   const root = graph.nodesById.get(rootId)
@@ -417,6 +475,20 @@ export function getLinkedFields(graph: Graph, nodeId: string, options: { field?:
       .filter(([id, node]) => isOwnedDescendant(graph, id, rootId) && templateHasRole(graph.templates, node.template, 'field'))
       .map(([id]) => id),
   )
+
+  const originalFieldIds = new Set(ownedFieldIds)
+  const starts = [rootId, ...[...graph.nodesById.keys()].filter(id => isOwnedDescendant(graph, id, rootId))]
+  if (options.expandTypes) {
+    const view = getClusterView(graph, rootId, getVisibleEdgeTypes(graph))
+    for (const edge of view.edges) for (const id of [edge.from, edge.to]) {
+      if (isDataNodeTemplate(graph, graph.nodesById.get(id)?.template ?? '')) starts.push(id)
+    }
+  }
+  const expansion = options.expandTypes ? expandTypeTree(graph, starts) : undefined
+  for (const id of expansion?.nodeIds ?? []) {
+    const node = graph.nodesById.get(id)!
+    if (templateHasRole(graph.templates, node.template, 'field')) ownedFieldIds.add(id)
+  }
 
   // Optional field filter: exact owned field name (last ID segment) or a full
   // field node ID (alias-resolved). Unknown fields match nothing.
@@ -429,10 +501,9 @@ export function getLinkedFields(graph: Graph, nodeId: string, options: { field?:
   const edges: Edge[] = []
   const nodeIds = new Set<string>()
   const seen = new Set<string>()
-  // maps-to is a copy, derived-from a computation; both are field links.
-  const linkTypes = new Set<string>(options.edgeTypes ?? ['maps-to', 'derived-from'])
+  const linkTypes = new Set<string>(options.edgeTypes ?? [...(graph.edgeTypes ?? CORE_EDGE_TYPE_MAP).values()].filter(def => def.category === 'lineage' && !def.hidden).map(def => def.name))
 
-  // Scan maps-to / derived-from edges with alias-resolved endpoints (design §5): an edge
+  // Scan lineage edges with alias-resolved endpoints (design §5): an edge
   // still referencing a retired field ID links to the live field rather than
   // dangling. Edges are returned as authored; node IDs are the live ones.
   for (const edgeList of graph.edgesByFrom.values()) {
@@ -443,12 +514,14 @@ export function getLinkedFields(graph: Graph, nodeId: string, options: { field?:
       if (!ownedFieldIds.has(from) && !ownedFieldIds.has(to)) continue
       edges.push(edge)
       seen.add(edge.id)
-      nodeIds.add(from)
-      nodeIds.add(to)
+      const original = originalFieldIds.has(from) || originalFieldIds.has(to)
+      if (!expansion || original || ownedFieldIds.has(from)) nodeIds.add(from)
+      if (!expansion || original || ownedFieldIds.has(to)) nodeIds.add(to)
     }
   }
 
   return {
+    ...(expansion ? { expansion: { truncated: expansion.truncated } } : {}),
     edges,
     nodes: [...nodeIds]
       .map(id => graph.nodesById.get(id))
@@ -721,20 +794,16 @@ export function getLineage(graph: Graph, startNodeIds: string[], options: GetLin
       : getStructuralNodeTemplates(graph)
 
   const usingDefaultExclusion = !useAllowlist && !options.excludeNodeTypes?.length
-  // Field-level lineage is opt-in: the caller must list maps-to explicitly
-  // (to seed a root's fields) or start directly at a field. Default edge
-  // types never pull fields in.
-  // Root seeding stays tied to maps-to so root-level derived-from lineage is
-  // unchanged; list both types to follow field derivations from a root.
-  const mapsToExplicit = options.edgeTypes?.includes('maps-to') ?? false
+  // Explicit forward lineage seeds owned fields. Reverse lineage retains authored
+  // root-level traversal; starting at a field enables its data-flow orientation.
+  const lineageExplicit = options.edgeTypes?.some(type => getEdgeTypeDef(graph, type)?.category === 'lineage' && getEdgeTypeDef(graph, type)?.flow !== 'reverse') ?? false
 
   function isIncluded(node: Node, viaEdgeType?: string): boolean {
     if (options.namespaces?.length && !options.namespaces.includes(node.namespace)) return false
     if (options.excludeNamespaces?.includes(node.namespace)) return false
     if (allowedTemplates) return allowedTemplates.has(node.template)
-    // maps-to endpoints are fields, which are structural by role; include them
-    // under the default exclusion so field-level lineage is reachable.
-    if (usingDefaultExclusion && (viaEdgeType === 'maps-to' || viaEdgeType === 'derived-from') && (mapsToExplicit || startsAtField) && templateHasRole(graph.templates, node.template, 'field')) return true
+    // Lineage endpoints are structural fields, included when explicitly requested.
+    if (usingDefaultExclusion && (viaEdgeType !== undefined && getEdgeTypeDef(graph, viaEdgeType)?.category === 'lineage') && (lineageExplicit || startsAtField) && templateHasRole(graph.templates, node.template, 'field')) return true
     if (excludedTemplates) return !excludedTemplates.has(node.template)
     return true
   }
@@ -780,10 +849,9 @@ export function getLineage(graph: Graph, startNodeIds: string[], options: GetLin
   const startsAtField = validStartIds.some(id =>
     templateHasRole(graph.templates, (graph.nodesById.get(id) as Node).template, 'field'))
 
-  // When maps-to is traversed, a non-field start also seeds its owned fields
-  // (roots reach fields only via structural has-field, which lineage skips).
+  // Seed owned fields for explicitly requested forward lineage.
   const seedFields: Array<{ id: string; originId: string }> = []
-  if (mapsToExplicit) {
+  if (lineageExplicit) {
     for (const startId of validStartIds) {
       const startNode = graph.nodesById.get(startId)
       if (!startNode || templateHasRole(graph.templates, startNode.template, 'field')) continue
@@ -804,11 +872,9 @@ export function getLineage(graph: Graph, startNodeIds: string[], options: GetLin
     const n = graph.nodesById.get(id)
     return n !== undefined && templateHasRole(graph.templates, n.template, 'field')
   }
-  // derived-from points computed -> input, against data flow. Field-to-field
-  // edges are therefore walked in reverse; other derived-from edges keep
-  // their authored direction.
+  // Reverse-flow field lineage is walked against its authored direction.
   function isFieldDerivation(edge: Edge): boolean {
-    return edge.type === 'derived-from' && isFieldId(resolveLive(edge.from)) && isFieldId(resolveLive(edge.to))
+    return getEdgeTypeDef(graph, edge.type)?.flow === 'reverse' && isFieldId(resolveLive(edge.from)) && isFieldId(resolveLive(edge.to))
   }
 
   function runDownstream(): void {
@@ -835,9 +901,9 @@ export function getLineage(graph: Graph, startNodeIds: string[], options: GetLin
       }
 
       // Reverse field derivations: fields computed from the current field.
-      if (edgeTypeSet.has('derived-from') && isFieldId(current.id)) {
+      if (isFieldId(current.id)) {
         for (const edge of graph.edgesByTo.get(current.id) ?? []) {
-          if (!isLiveEdge(edge) || !isFieldDerivation(edge)) continue
+          if (!isLiveEdge(edge) || !edgeTypeSet.has(edge.type) || !isFieldDerivation(edge)) continue
           const computedId = resolveLive(edge.from)
           const node = graph.nodesById.get(computedId)
           if (!node || !isIncluded(node, edge.type)) continue
@@ -877,9 +943,9 @@ export function getLineage(graph: Graph, startNodeIds: string[], options: GetLin
       }
 
       // Field inputs this field is computed from (authored outbound edges).
-      if (edgeTypeSet.has('derived-from') && isFieldId(current.id)) {
+      if (isFieldId(current.id)) {
         for (const edge of graph.edgesByFrom.get(current.id) ?? []) {
-          if (!isLiveEdge(edge) || !isFieldDerivation(edge)) continue
+          if (!isLiveEdge(edge) || !edgeTypeSet.has(edge.type) || !isFieldDerivation(edge)) continue
           const inputId = resolveLive(edge.to)
           const node = graph.nodesById.get(inputId)
           if (!node || !isIncluded(node, edge.type)) continue
@@ -1052,7 +1118,7 @@ export function findPaths(graph: Graph, options: FindPathsOptions): { paths: Fou
   }
   const sources = endpoint(options.from), targets = endpoint(options.to)
   const field = (id: string): boolean => templateHasRole(graph.templates, graph.nodesById.get(id)?.template ?? '', 'field')
-  const fieldsAllowed = (typeof options.from === 'string' && sources.some(field)) || (typeof options.to === 'string' && targets.some(field)) || !!options.edgeTypes?.some(t => t === 'maps-to' || t === 'derived-from')
+  const fieldsAllowed = (typeof options.from === 'string' && sources.some(field)) || (typeof options.to === 'string' && targets.some(field)) || !!options.edgeTypes?.some(t => getEdgeTypeDef(graph, t)?.category === 'lineage')
   const structural = getStructuralNodeTemplates(graph)
   function included(id: string): boolean {
     const n = graph.nodesById.get(id)
@@ -1080,7 +1146,7 @@ export function findPaths(graph: Graph, options: FindPathsOptions): { paths: Fou
     if (!isLiveEdge(edge) || !isVisibleEdgeType(graph, edge.type) || (options.edgeTypes && !options.edgeTypes.includes(edge.type))) continue
     const from = resolve(edge.from), to = resolve(edge.to)
     if (!included(from) || !included(to)) continue
-    const inverted = edge.type === 'derived-from' && field(from) && field(to)
+    const inverted = getEdgeTypeDef(graph, edge.type)?.flow === 'reverse' && field(from) && field(to)
     if (direction === 'undirected') { add(from, to, edge, false); add(to, from, edge, true) }
     else if (inverted) add(to, from, edge, true)
     else add(from, to, edge, false)

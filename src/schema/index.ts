@@ -19,6 +19,8 @@ export type EdgeCategory = 'structural' | 'semantic' | 'lineage'
 export interface EdgeTypeDef {
   name: string
   category: EdgeCategory
+  flow?: 'forward' | 'reverse'
+  labels?: { outgoing?: string; incoming?: string }
   description?: string
   /** JSON-schema for edge properties of this type. */
   properties?: Record<string, unknown>

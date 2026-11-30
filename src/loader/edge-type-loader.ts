@@ -60,6 +60,16 @@ export function loadEdgeTypes(
         continue
       }
 
+      if (def.flow !== undefined && def.flow !== 'forward' && def.flow !== 'reverse') {
+        diagnostics.push({ severity: 'error', file: key, message: `edge type '${name}' has invalid flow: expected forward or reverse` })
+        continue
+      }
+      if (def.labels !== undefined && (typeof def.labels !== 'object' || def.labels === null || Array.isArray(def.labels)
+        || Object.entries(def.labels).some(([k, v]) => !['incoming', 'outgoing'].includes(k) || typeof v !== 'string'))) {
+        diagnostics.push({ severity: 'error', file: key, message: `edge type '${name}' labels must contain outgoing/incoming strings` })
+        continue
+      }
+
       let traversal: EdgeTypeDef['traversal']
       if (def.traversal !== undefined) {
         if (def.traversal === 'bidirectional' || def.traversal === 'outbound-only') {
@@ -110,6 +120,8 @@ export function loadEdgeTypes(
       edgeTypes.set(name, {
         name,
         category: def.category as EdgeCategory,
+        ...(def.flow !== undefined && { flow: def.flow as EdgeTypeDef['flow'] }),
+        ...(def.labels !== undefined && { labels: def.labels as EdgeTypeDef['labels'] }),
         ...(typeof def.description === 'string' && { description: def.description }),
         ...(typeof def.properties === 'object' && def.properties !== null && {
           properties: def.properties as Record<string, unknown>,

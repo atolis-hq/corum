@@ -1,3 +1,4 @@
+import { templateRole } from './graph-metadata.js'
 import { html } from './html.js'
 import { StateTag } from './ui.js'
 import { TableScroll, PropertiesTable } from './properties.js'
@@ -17,7 +18,7 @@ function NodeName({ node, label, nodeHref }) {
 function EnumCard({ nodes, allNodes, anchorIdForNode, isShared, nodeHref }) {
   const valuesByEnum = new Map();
   for (const node of allNodes ?? []) {
-    if (node.template !== 'EnumValue') continue;
+    if (templateRole(node.template) !== 'value') continue;
     const enumName = enumValueEnumName(node.id);
     if (!enumName) continue;
     if (!valuesByEnum.has(enumName)) valuesByEnum.set(enumName, []);
@@ -133,10 +134,10 @@ export function SchemaCard({
   nodeHref
 }) {
   if (!nodes || nodes.length === 0) return null;
-  if (title === 'EnumDefinition') {
+  if (templateRole(nodes[0].template) === 'enum-container') {
     return html`<${EnumCard} nodes=${nodes} allNodes=${allNodes} anchorIdForNode=${anchorIdForNode} isShared=${isShared} nodeHref=${nodeHref} />`
   }
-  if (title === 'Schema') {
+  if (templateRole(nodes[0].template) === 'type-container') {
     return html`<${SchemaListCard} nodes=${nodes} allNodes=${allNodes} edges=${edges} anchorIdForNode=${anchorIdForNode} overlayFields=${overlayFields} overlayRefs=${overlayRefs} isShared=${isShared} compact=${compact} nodeHref=${nodeHref} />`
   }
   return html`
