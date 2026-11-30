@@ -1,5 +1,7 @@
 import { it } from 'node:test'
 import assert from 'node:assert/strict'
+import { parse as parseYaml } from 'yaml'
+import { decode as decodeToon } from '@toon-format/toon'
 import { getGraphRollup, type GraphRollup } from '../src/graph/index.js'
 import { createMcpHandlers, getMcpToolDefinitions } from '../src/mcp/index.js'
 import { startWebServer } from '../src/web/server.js'
@@ -98,4 +100,35 @@ it('exposes HTTP/MCP parity, sampling, drill-down, formats and validation', asyn
     const result = JSON.parse((await handlers.get_coupling_summary({ format: 'json' })).content[0].text) as GraphRollup
     assert.equal(result.groups.length, 4)
   } finally { await handle.close() }
+})
+
+it('preserves user-defined count keys through compact MCP output in every format', async () => {
+  const graph = fixture()
+  const nodes = [...graph.nodesById.values()]
+  nodes.forEach((node, i) => { node.template = i === 0 ? 'id' : 'i' })
+  graph.edgeTypes = new Map([
+    ['id', { name: 'id', category: 'semantic' }],
+    ['i', { name: 'i', category: 'semantic' }],
+  ])
+  const links: Edge[] = ['id', 'i', 'i'].map((type, i) => ({
+    id: String(i), from: nodes[0].id, to: nodes[2].id, type,
+    state: 'agreed', stability: 'stable',
+  }))
+  graph.edgesByFrom = new Map([[nodes[0].id, links]])
+  const handlers = createMcpHandlers(graph)
+  for (const compact of [{ compact: true }, { compact_keys: true }]) {
+    for (const [format, decode] of [['json', JSON.parse], ['yaml', parseYaml], ['toon', decodeToon]] as const) {
+      const result = await handlers.get_coupling_summary({ ...compact, format })
+      assert.equal(result.isError, undefined, result.content[0].text)
+      const decoded = decode(result.content[0].text) as {
+        groups: Array<{ i: string; countsByTemplate: Record<string, number> }>
+        pairs: Array<{ fr: string; countsByEdgeType: Record<string, number> }>
+      }
+      assert.equal(decoded.groups[0].i, 'a')
+      assert.deepEqual(decoded.groups[0].countsByTemplate, { id: 1, i: 1 })
+      assert.deepEqual(decoded.groups[1].countsByTemplate, { i: 1 })
+      assert.equal(decoded.pairs[0].fr, 'a')
+      assert.deepEqual(decoded.pairs[0].countsByEdgeType, { id: 1, i: 2 })
+    }
+  }
 })

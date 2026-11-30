@@ -189,6 +189,7 @@ Exact drill-down is unlimited. Groups, pairs, count keys and SCCs are sorted
 lexically; returned edge lists are sorted by ID. Aggregation and SCC traversal
 are O(V + E), with presentation sorting accounted for separately.
 
+Compaction preserves user-defined keys in `countsByTemplate` and `countsByEdgeType`.
 Accepts `branch`, `format` and `compact_keys` (also `compact`). Without a branch,
 reads reflect the active working session; selecting that session's branch does
 too. HTTP parity is available at `GET /api/graph/rollup`, with the same option

@@ -104,4 +104,17 @@ describe('MCP serializers', () => {
       },
     })
   })
+
+  it('preserves colliding template and edge-type count keys while compacting fields', () => {
+    const source = {
+      groups: [{ id: 'a', countsByTemplate: { id: 2, i: 3, template: 4, t: 5 } }],
+      pairs: [{ from: 'a', to: 'b', countsByEdgeType: { from: 2, fr: 3, type: 4, ty: 5 } }],
+    }
+    assert.deepEqual(compactKeys(source), {
+      groups: [{ i: 'a', countsByTemplate: { id: 2, i: 3, template: 4, t: 5 } }],
+      pairs: [{ fr: 'a', to: 'b', countsByEdgeType: { from: 2, fr: 3, type: 4, ty: 5 } }],
+    })
+    assert.deepEqual(source.groups[0].countsByTemplate, { id: 2, i: 3, template: 4, t: 5 })
+    assert.deepEqual(source.pairs[0].countsByEdgeType, { from: 2, fr: 3, type: 4, ty: 5 })
+  })
 })
