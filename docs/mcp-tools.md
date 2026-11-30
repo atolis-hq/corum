@@ -43,10 +43,14 @@ read/write workflow, output formats and graph-completeness caveats.
 ### `get_lineage`
 
 Accepts `node_ids` (pass several in one call), `depth`, `direction`,
-`edge_types`, `node_types`, `exclude_node_types`, `include_dangling_edges`,
+`edge_types`, `node_types`, `exclude_node_types`, `namespaces`,
+`exclude_namespaces`, `include_dangling_edges`,
 `reads_outbound_only`, `lean` and `include_edges`. By default it is lean (nodes
 carry only `id`, `origin_id`, `depth`, `via_edge_type`, `via_node_id`) and
-omits edges.
+omits edges. When `direction: "both"` is requested, each node also carries
+`direction` (`upstream` or `downstream`), including in lean mode. Namespace
+allowlists and denylists match exact namespace values and apply during traversal;
+excluded intermediate nodes stop expansion along that path.
 
 #### Impact through read models
 
