@@ -20,6 +20,7 @@ import { loadClusters } from './cluster-loader.js'
 import { loadEdges } from './edge-loader.js'
 import { loadEdgeTypes } from './edge-type-loader.js'
 import { loadPacks } from './pack-loader.js'
+import { applyTemplateExtensions } from './template-extension-loader.js'
 import { lintGraph } from '../linter/index.js'
 
 export async function loadGraph(options: LoadOptions): Promise<Graph> {
@@ -36,6 +37,7 @@ export async function loadGraph(options: LoadOptions): Promise<Graph> {
   const packContent = await source.loadPackContent(defaultRef)
   const templates = loadPacks(packContent, diagnostics)
   const edgeTypes = loadEdgeTypes(packContent, diagnostics)
+  applyTemplateExtensions(packContent, templates, edgeTypes, diagnostics)
   const kinds = loadKinds(packContent, diagnostics)
 
   const graphContent = await source.loadGraphContent(ref)

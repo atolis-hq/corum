@@ -1,0 +1,10 @@
+name: handlers-writes
+version: "1.0.0"
+description: "Lets handlers write read models when handlers and domain are installed together."
+requires:
+  - core
+  - domain
+  - handlers
+templates: []
+files:
+  - template-extensions.yaml

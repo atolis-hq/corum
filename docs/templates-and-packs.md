@@ -107,6 +107,8 @@ messaging, both or neither. Install it with `corum pack install handlers`.
 `Handler` is abstract; `CommandHandler` and `EventHandler` inherit its description
 property and edge contract: outgoing `calls`, `reads`, `triggers`, `produces`, and
 incoming `triggers`. The domain-specific `writes` edge is not part of this contract.
+To let handlers write read models when `domain` is installed too, add it with a
+[template extension](#template-extensions).
 
 ### Installing and listing
 
@@ -145,6 +147,66 @@ edge-types:
 
 Edge types without a colour use the theme's `--edge-default`. See
 [Pack colours](styling.md#pack-colours).
+
+### Template extensions
+
+A pack can add edge types to a template that another pack defines, using an
+optional `template-extensions.yaml` at the pack root. Each top-level key is the
+target template; only `edge-types` can be extended, with `outgoing`, `incoming`
+and `supports` lists:
+
+```yaml
+# my-pack/pack.yaml
+name: my-pack
+version: "1.0.0"
+requires: [core, domain, handlers]
+templates: []
+files: [template-extensions.yaml]
+```
+
+```yaml
+# my-pack/template-extensions.yaml
+Handler:
+  edge-types:
+    outgoing: [writes]
+```
+
+Rules:
+
+- Extensions are applied at load, after every pack is loaded and `extends` is
+  resolved, so the order packs load in does not matter.
+- Extensions only add. Adding a type that is already declared does nothing, and
+  nothing can be removed or redefined.
+- The target template and every edge type must exist in the installed packs
+  (`requires` is not enforced, so a missing pack shows up as one of these
+  errors). Unknown keys, empty entries and hidden edge types such as
+  `renamed-from` are errors too. Errors are load diagnostics; strict mode throws.
+- Subtypes see an extension the same way they see the base's own edge types: a
+  template with no `edge-types` block of its own inherits the nearest one. An
+  extension on `Handler` therefore covers `CommandHandler` and `EventHandler`,
+  but not a subtype that declares its own `edge-types` block. Extend that
+  subtype directly instead.
+- `get_template` and `/api/templates` report `edgeTypeExtensions`: for each
+  direction, the packs that added each edge type (for example
+  `outgoing: { writes: [my-pack] }`).
+- Remote installs fetch only files listed in `pack.yaml` `files`, so list
+  `template-extensions.yaml` there. `corum pack install --path` copies the whole
+  directory, which makes this a good way to keep team conventions in your own
+  repository without forking a published pack.
+
+#### Example: handlers that write read models
+
+The `handlers` pack depends only on `core`, so it leaves out the domain-specific
+`writes` edge type. With `handlers` and `domain` both installed, the local pack
+above (kept in this repository as `fixtures/handlers-writes-pack`) lets
+`CommandHandler --writes--> ReadModel` edges lint without the
+`edge type 'writes' is not declared as outgoing or supported by template
+'CommandHandler'` warning. Install it from wherever your team keeps it (the path
+below is illustrative):
+
+```bash
+corum pack install handlers-writes --path ./packs/handlers-writes
+```
 
 ### Template colours
 
