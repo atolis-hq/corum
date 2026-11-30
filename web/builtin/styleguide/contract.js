@@ -444,6 +444,16 @@ export const CLASSES = [
     "description": "Small monospace metadata text."
   },
   {
+    "name": "provenance-footer",
+    "since": 2,
+    "description": "Full-width muted provenance footer with a top rule and wrapping text."
+  },
+  {
+    "name": "provenance-value",
+    "since": 2,
+    "description": "Selectable provenance value that wraps long opaque strings."
+  },
+  {
     "name": "meta-strip",
     "since": 1,
     "description": "Wrapping row of node metadata (state, stability, template)."

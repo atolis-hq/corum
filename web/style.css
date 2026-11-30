@@ -2371,3 +2371,21 @@ button {
 .state-disabled:hover { color: var(--muted-foreground); cursor: not-allowed; }
 .state-error,
 .state-error:hover { border-color: var(--destructive); color: var(--destructive); }
+
+.provenance-footer {
+  width: 100%;
+  min-width: 0;
+  margin-top: 24px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+  color: var(--muted-foreground);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  display: grid;
+  gap: 12px;
+}
+.provenance-value {
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

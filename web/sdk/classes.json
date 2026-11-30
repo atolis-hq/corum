@@ -10,6 +10,8 @@
     "label-sm": { "since": 1, "description": "Small muted text." },
     "mono": { "since": 1, "description": "Monospace text." },
     "mono-meta": { "since": 1, "description": "Small monospace metadata text." },
+    "provenance-footer": { "since": 2, "description": "Full-width muted provenance footer with a top rule and wrapping text." },
+    "provenance-value": { "since": 2, "description": "Selectable provenance value that wraps long opaque strings." },
     "meta-strip": { "since": 1, "description": "Wrapping row of node metadata (state, stability, template)." },
     "empty-state": { "since": 1, "description": "Centred placeholder shown instead of an empty list." },
     "text-warning": { "since": 1, "description": "Text in the warning colour." },

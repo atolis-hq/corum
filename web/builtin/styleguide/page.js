@@ -85,6 +85,14 @@ function Typography() {
   const mono = TOKENS.find(token => token.name === '--font-mono')
   return html`
     <${Section} id="typography" title="Typography" intro="Headings, body text and the standard text classes.">
+      <footer className="provenance-footer" aria-label="Provenance sample">
+        <div className="label-xs">Sources</div>
+        <div className="provenance-value mono">orders-service:src/modules/orders/Order.cs#Order</div>
+        <div className="label-xs">Imported from</div>
+        <div className="provenance-value mono">specs/orders.yaml</div>
+        <div className="label-xs">Derived by</div>
+        <div className="provenance-value mono">extractor:fieldflow (determined)</div>
+      </footer>
       <div className="card">
         <div className="card-head">Text</div>
         <div className="card-body content">

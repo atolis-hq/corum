@@ -83,6 +83,8 @@
     "prop-key-cell": 1,
     "prop-key-label": 1,
     "prop-table": 1,
+    "provenance-footer": 2,
+    "provenance-value": 2,
     "quick-link": 1,
     "quick-links": 1,
     "relation-row": 2,

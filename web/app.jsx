@@ -997,6 +997,7 @@ function NodePage({ nodeId, explorerView = false, templates, templatesByName, on
   const { inbound: panelInbound, outbound: panelOutbound } = classifyEdges(edges, clusterIds, PANEL_EDGE_TYPES);
   // Nodes used to resolve the far end of an edge or a type reference: the whole cluster, not just what is displayed.
   const allNodes = lookupNodes;
+  const provenance = window.CorumHost.provenanceRows(root, cluster.root);
   const template = templates.find(item => item.name === root.template);
 
   const displayChildren = new Map();
@@ -1090,14 +1091,6 @@ function NodePage({ nodeId, explorerView = false, templates, templatesByName, on
             <div className="row-detail">{value}</div>
           </div>
         ))}
-        {root.sources?.length > 0 && (
-          <div className="meta-cell">
-            <div className="label-xs">Sources</div>
-            {root.sources.map((source, i) => (
-              <div key={`${i}:${source}`} className="row-detail mono">{source}</div>
-            ))}
-          </div>
-        )}
       </div>
 
       {Object.keys(root.properties ?? {}).length > 0 && (
@@ -1150,6 +1143,16 @@ function NodePage({ nodeId, explorerView = false, templates, templatesByName, on
           isShared={true}
           compact={compact}
         />
+      )}
+      {provenance.length > 0 && (
+        <footer className="provenance-footer" aria-label="Provenance">
+          {provenance.map(({ label, values }) => (
+            <div key={label}>
+              <div className="label-xs">{label}</div>
+              {values.map((value, index) => <div className="provenance-value mono" key={index}>{value}</div>)}
+            </div>
+          ))}
+        </footer>
       )}
     </div>
   );
