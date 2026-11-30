@@ -1698,7 +1698,12 @@ describe('web server', () => {
     })
 
     it('app: cluster data destructures descendants and includedNodes', () => {
-      assert.match(app, /const \{ root, descendants, includedNodes, edges \} = cluster;/)
+      assert.match(app, /const \{ view, ancestors \} = scopeClusterToNode\(cluster, nodeId\);/)
+      assert.match(app, /const \{ root, descendants, includedNodes, edges \} = view;/)
+      // Non-root pages are scoped to the selected node's subtree and no longer scroll to an anchor.
+      assert.match(app, /function scopeClusterToNode\(cluster, nodeId\)/)
+      assert.match(app, /data-testid="node-breadcrumb"/)
+      assert.doesNotMatch(app, /anchor\.scrollIntoView\(\{ block: 'start' \}\)/)
       assert.match(app, /for \(const child of descendants\) \{/)
       assert.match(app, /const childDisplayEntries = \[\.\.\.displayChildren\.entries\(\)\]/)
     })

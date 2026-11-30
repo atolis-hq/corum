@@ -58,6 +58,55 @@ function classifyEdges(edges, clusterIds) {
   return { inbound, outbound };
 }
 
+// A node page is about the selected node. For a non-root node the scope is the
+// selected node plus its descendants; for a root node it is the whole cluster.
+// Returns the cluster re-rooted on the selected node, with edges and included
+// nodes restricted to what touches that scope, plus the ancestor chain.
+function scopeClusterToNode(cluster, nodeId) {
+  if (!cluster || cluster.root.id === nodeId) return { view: cluster, ancestors: [] };
+  const byId = new Map([cluster.root, ...cluster.descendants].map(node => [node.id, node]));
+  const selected = byId.get(nodeId);
+  if (!selected) return { view: cluster, ancestors: [] };
+  const childrenOf = new Map();
+  for (const node of cluster.descendants) {
+    if (!childrenOf.has(node.parentId)) childrenOf.set(node.parentId, []);
+    childrenOf.get(node.parentId).push(node);
+  }
+  const subtree = [];
+  const queue = [...(childrenOf.get(selected.id) ?? [])];
+  while (queue.length > 0) {
+    const next = queue.shift();
+    subtree.push(next);
+    queue.push(...(childrenOf.get(next.id) ?? []));
+  }
+  const scopeIds = new Set([selected.id, ...subtree.map(node => node.id)]);
+  const edges = cluster.edges.filter(edge => scopeIds.has(edge.from) || scopeIds.has(edge.to));
+  const touched = new Set();
+  for (const edge of edges) {
+    touched.add(edge.from);
+    touched.add(edge.to);
+  }
+  const includedById = new Map(cluster.includedNodes.map(node => [node.id, node]));
+  const reaches = (node, seen = new Set()) => {
+    if (!node || seen.has(node.id)) return false;
+    seen.add(node.id);
+    return touched.has(node.id) || reaches(includedById.get(node.parentId), seen);
+  };
+  const includedNodes = cluster.includedNodes.filter(node => !scopeIds.has(node.id) && reaches(node));
+  const ancestors = [];
+  const seen = new Set();
+  let current = byId.get(selected.parentId);
+  while (current && !seen.has(current.id)) {
+    seen.add(current.id);
+    ancestors.unshift(current);
+    current = byId.get(current.parentId);
+  }
+  return {
+    view: { ...cluster, root: selected, descendants: subtree, edges, includedNodes },
+    ancestors,
+  };
+}
+
 function displayName(id) {
   const parts = id.split('.');
   return parts[parts.length - 1];
@@ -970,27 +1019,12 @@ function NodePage({ nodeId, explorerView = false, templates, templatesByName, on
     }));
   }, [target, rootNode, nodeId, viewingRef]);
 
-  useEffect(() => {
-    if (!cluster || target.kind === 'page' || cluster.root.id === nodeId) return;
-    const nodes = new Map([cluster.root, ...cluster.descendants].map(node => [node.id, node]));
-    let current = nodes.get(nodeId);
-    const seen = new Set();
-    while (current && !seen.has(current.id)) {
-      seen.add(current.id);
-      const anchor = document.getElementById(anchorIdForNode(current.id));
-      if (anchor) {
-        anchor.scrollIntoView({ block: 'start' });
-        break;
-      }
-      current = nodes.get(current.parentId);
-    }
-  }, [cluster, nodeId, target]);
-
   if (!nodeId) return <div className="content"><p className="label-sm">No node selected.</p></div>;
   if (error) return <ErrorPanel message={`Error loading node: ${error}`} />;
   if (!cluster || target.kind === 'page') return <LoadingPanel message="Loading..." />;
 
-  const { root, descendants, includedNodes, edges } = cluster;
+  const { view, ancestors } = scopeClusterToNode(cluster, nodeId);
+  const { root, descendants, includedNodes, edges } = view;
   const clusterIds = new Set([root.id, ...descendants.map(d => d.id)]);
   const { inbound: panelInbound, outbound: panelOutbound } = classifyEdges(edges, clusterIds);
   const template = templates.find(item => item.name === root.template);
@@ -1035,6 +1069,19 @@ function NodePage({ nodeId, explorerView = false, templates, templatesByName, on
           <StabilityTag stability={root.stability} />
           <NodeLinks nodeId={root.id} surface="header" />
         </div>
+        {ancestors.length > 0 && (
+          <nav className="label-sm" aria-label="Breadcrumb" data-testid="node-breadcrumb" style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 4 }}>
+            {[...ancestors, root].map((node, index, chain) => (
+              <React.Fragment key={node.id}>
+                {index > 0 && <span aria-hidden="true">›</span>}
+                {node.ownedSection && <><span>{node.ownedSection}</span><span aria-hidden="true">›</span></>}
+                {index < chain.length - 1
+                  ? <a href={buildRoute({ pathname: '/node', params: { id: node.id }, branch: viewingRef })} onClick={event => { event.preventDefault(); onNavigate(node.id); }}>{displayName(node.id)}</a>
+                  : <span aria-current="page">{displayName(node.id)}</span>}
+              </React.Fragment>
+            ))}
+          </nav>
+        )}
         <div className="label-sm mono">{root.id}</div>
       </div>
 
