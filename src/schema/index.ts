@@ -119,6 +119,15 @@ export interface Template {
     incoming?: EdgeType[]
     supports?: EdgeType[]
   }
+  /**
+   * Provenance for edge types added by another pack's `template-extensions.yaml`:
+   * direction -> edge type -> names of the packs that added it.
+   */
+  edgeTypeExtensions?: {
+    outgoing?: Record<string, string[]>
+    incoming?: Record<string, string[]>
+    supports?: Record<string, string[]>
+  }
   ui?: {
     icon?: string
     colour?: PackColour

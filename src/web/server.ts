@@ -496,6 +496,8 @@ export function createApp(
         role: template.info?.role,
         description: template.info?.description,
         ui: template.ui,
+        edgeTypes: template['edge-types'],
+        edgeTypeExtensions: template.edgeTypeExtensions,
       }))
     res.json(templates)
   })
