@@ -543,3 +543,17 @@ for (const context of ['title', 'connection', 'plugin']) {
     await expect(page.getByTestId('plugin-ok')).toBeVisible();
   });
 }
+
+for (const width of [375, 1280]) {
+  test('namespace actions render and route at width ' + width, async ({ page }) => {
+    await page.setViewportSize({ width, height: 812 });
+    await page.goto('/#/p/explorer/namespace?name=orders');
+    const action = page.getByRole('link', { name: 'View namespace in OK', exact: true });
+    await expect(action).toBeVisible();
+    await expect(action).toHaveAttribute('href', /^#\/(.+\/)?p\/ok\/home\?component=orders$/);
+    await expect(page.getByRole('link', { name: 'Namespace default', exact: true })).toHaveAttribute('href', /^#\/(.+\/)?p\/ok\/home\?namespace=orders$/);
+    await expect(page.getByRole('link', { name: 'Journey only', exact: true })).toHaveCount(0);
+    await action.click();
+    await expect(page.getByTestId('plugin-ok')).toBeVisible();
+  });
+}

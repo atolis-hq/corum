@@ -12,7 +12,7 @@ export type DiscoveredPlugin = {
   origin: PluginOrigin
   /** Set when this plugin is listed but not usable (shadowed or duplicate); status becomes unavailable. */
   unavailableReason?: string
-  /** Development plugins only: fingerprint of the directory contents, so the browser can detect edits. */
+  /** Local standalone and development plugins: fingerprint of the directory contents, so the browser can detect edits. */
   revision?: string
 }
 
@@ -138,7 +138,8 @@ export function discoverPlugins(opts: DiscoverOptions): { plugins: DiscoveredPlu
       errors.push(`duplicate plugin id "${manifest.id}" in ${dir}; keeping the ${winner} plugin at ${existing.dir}`)
       return
     }
-    const plugin = { manifest, dir, origin }
+    const plugin: DiscoveredPlugin = { manifest, dir, origin }
+    if (origin === 'standalone') plugin.revision = directoryRevision(dir)
     byId.set(manifest.id, plugin)
     plugins.push(plugin)
   }

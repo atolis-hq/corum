@@ -8,3 +8,7 @@ contributes:
     - { id: home, title: "OK Plugin", icon: circle-check, order: 10, mount: mount, opens: [] }
   nodeActions:
     - { id: view-in-ok, label: "View in OK", icon: star, appliesTo: [DomainModel], page: home, menu: true, quick: [header, relations] }
+  namespaceActions:
+    - { id: namespace-ok, label: View namespace in OK, icon: star, appliesToKinds: [component], page: home, param: component }
+    - { id: namespace-default, label: Namespace default, page: home }
+    - { id: namespace-journey, label: Journey only, appliesToKinds: [journey], page: home }

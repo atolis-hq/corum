@@ -33,6 +33,15 @@ export type PluginNodeAction = {
   quick?: QuickSurface[]
 }
 
+export type PluginNamespaceAction = {
+  id: string
+  label: string
+  appliesToKinds?: string[]
+  page: string
+  icon?: string
+  param?: string
+}
+
 export const THEME_COLOR_SCHEMES = ['light', 'dark'] as const
 export type ThemeColorScheme = (typeof THEME_COLOR_SCHEMES)[number]
 
@@ -68,7 +77,7 @@ export type PluginManifest = {
   engines: { corum: string }
   requires: { templates: string[] }
   main: string
-  contributes: { pages: PluginPage[]; nodeActions: PluginNodeAction[]; themes: PluginTheme[]; layouts: PluginLayout[] }
+  contributes: { pages: PluginPage[]; nodeActions: PluginNodeAction[]; namespaceActions: PluginNamespaceAction[]; themes: PluginTheme[]; layouts: PluginLayout[] }
 }
 
 const PLUGIN_ID = /^[a-z0-9-]+$/
@@ -235,6 +244,34 @@ export function parsePluginManifest(yamlText: string): { manifest: PluginManifes
     })
   }
 
+  const namespaceActions: PluginNamespaceAction[] = []
+  const rawNamespaceActions = contributesRec.namespaceActions ?? []
+  if (!Array.isArray(rawNamespaceActions)) {
+    errors.push('contributes.namespaceActions must be a list')
+  } else {
+    const pageIds = new Set(pages.map(page => page.id))
+    rawNamespaceActions.forEach((raw, index) => {
+      const label = `contributes.namespaceActions[${index}]`
+      if (!isRecord(raw)) {
+        errors.push(`${label} must be a mapping`)
+        return
+      }
+      if (!isNonEmptyString(raw.id)) errors.push(`${label}.id is required`)
+      if (!isNonEmptyString(raw.label)) errors.push(`${label}.label is required`)
+      const appliesToKinds = stringList(raw.appliesToKinds, `${label}.appliesToKinds`, errors)
+      if (raw.icon !== undefined && typeof raw.icon !== 'string') errors.push(`${label}.icon must be a string`)
+      if (raw.param !== undefined && !isNonEmptyString(raw.param)) errors.push(`${label}.param must be a non-empty string`)
+      if (!isNonEmptyString(raw.page)) errors.push(`${label}.page is required`)
+      else if (!pageIds.has(raw.page)) errors.push(`${label}.page "${raw.page}" does not reference a declared page`)
+      if (isNonEmptyString(raw.id) && isNonEmptyString(raw.label) && isNonEmptyString(raw.page) && pageIds.has(raw.page)) {
+        const action: PluginNamespaceAction = { id: raw.id, label: raw.label, appliesToKinds, page: raw.page }
+        if (typeof raw.icon === 'string') action.icon = raw.icon
+        if (isNonEmptyString(raw.param)) action.param = raw.param
+        namespaceActions.push(action)
+      }
+    })
+  }
+
   const themes: PluginTheme[] = []
   const rawThemes = contributesRec.themes ?? []
   if (!Array.isArray(rawThemes)) {
@@ -300,7 +337,7 @@ export function parsePluginManifest(yamlText: string): { manifest: PluginManifes
       engines: { corum: corumRange as string },
       requires: { templates },
       main: main as string,
-      contributes: { pages, nodeActions, themes, layouts },
+      contributes: { pages, nodeActions, namespaceActions, themes, layouts },
     },
     errors: [],
   }

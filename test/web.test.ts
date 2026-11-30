@@ -1447,15 +1447,34 @@ describe('web server', () => {
         }
       })
 
-      it('ignores non-manifest files inside a standalone plugin directory', async () => {
+      for (const extension of ['js', 'mjs', 'css']) {
+        it('refreshes standalone plugin ' + extension + ' assets without reloading graph data', async () => {
+          const w = await watchFixture(tmp => {
+            const dir = path.join(tmp, 'plugins', 'demo')
+            fs.mkdirSync(path.join(dir, 'assets'), { recursive: true })
+            fs.writeFileSync(path.join(dir, 'assets', 'entry.' + extension), '/* v1 */')
+            return [dir]
+          })
+          try {
+            fs.appendFileSync(path.join(w.pluginDirs[0], 'assets', 'entry.' + extension), '/* v2 */')
+            await settled(w.calls, 1)
+            assert.ok(w.calls.every(info => !info.graphReloaded && info.pluginsChanged))
+          } finally {
+            w.stop()
+            fs.rmSync(w.tmp, { recursive: true, force: true })
+          }
+        })
+      }
+
+      it('ignores unrelated files inside a standalone plugin directory', async () => {
         const w = await watchFixture((tmp) => {
           const dir = path.join(tmp, 'plugins', 'demo')
           fs.mkdirSync(dir, { recursive: true })
-          fs.writeFileSync(path.join(dir, 'index.js'), '// v1\n')
+          fs.writeFileSync(path.join(dir, 'notes.txt'), '// v1\n')
           return [dir]
         })
         try {
-          fs.appendFileSync(path.join(w.pluginDirs[0], 'index.js'), '// v2\n')
+          fs.appendFileSync(path.join(w.pluginDirs[0], 'notes.txt'), '// v2\n')
           await new Promise(resolve => setTimeout(resolve, 400))
           assert.equal(w.calls.length, 0)
         } finally {
@@ -1532,6 +1551,76 @@ describe('web server', () => {
         await eventually(async () => reloads, count => count >= 1)
         const afterList = await fetch(`${base}/api/plugins`).then(res => res.json()) as Array<{ id: string; revision?: string }>
         assert.notEqual(afterList.find(entry => entry.id === 'dev-demo')?.revision, revisionBefore)
+        assert.deepEqual(fs.readFileSync(path.join(graphPath, 'graph.yaml')), graphYamlBefore)
+      } finally {
+        if (saved.w !== undefined) process.env.CORUM_FILE_WATCHER = saved.w
+        if (saved.c !== undefined) process.env.CORUM_WATCH = saved.c
+        if (handle) await handle.close()
+        fs.rmSync(tmp, { recursive: true, force: true })
+      }
+    })
+
+    it('refreshes standalone asset revisions and notifies SSE clients without reloading graph data', async () => {
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'corum-dev-plugin-'))
+      let handle: WebServerHandle | undefined
+      const saved = { w: process.env.CORUM_FILE_WATCHER, c: process.env.CORUM_WATCH }
+      delete process.env.CORUM_FILE_WATCHER
+      delete process.env.CORUM_WATCH
+      try {
+        const { graphPath } = writeWatcherFixture(tmp)
+        const dir = path.join(tmp, 'devplugin')
+        fs.mkdirSync(dir, { recursive: true })
+        fs.writeFileSync(path.join(dir, 'plugin.yaml'), 'id: dev-demo\nversion: "1.0.0"\nengines:\n  corum: ">=0.0.0"\nmain: index.js\n')
+        fs.writeFileSync(path.join(dir, 'index.js'), 'export {}\n')
+        fs.appendFileSync(path.join(graphPath, 'graph.yaml'), '\nplugins:\n  - path: ' + dir + '\n')
+        const graphYamlBefore = fs.readFileSync(path.join(graphPath, 'graph.yaml'))
+        let reloads = 0
+        const graph = await loadGraph({ graphPath })
+        handle = await startWebServer(graph, {
+          port: 0,
+          graphPath,
+          fileWatcher: true,
+          fileWatcherDebounceMs: 25,
+          logger: () => {},
+          onReload: () => { reloads++ },
+        })
+        const base = `http://localhost:${handle.port}`
+        const list = await fetch(`${base}/api/plugins`).then(res => res.json()) as Array<{ id: string; origin: string; status: string; revision?: string }>
+        const dev = list.find(entry => entry.id === 'dev-demo')
+        assert.equal(dev?.origin, 'standalone')
+        assert.equal(dev?.status, 'enabled')
+        assert.equal((await fetch(`${base}/plugins/dev-demo/index.js`)).status, 200)
+        assert.equal((await fetch(`${base}/plugins/dev-demo/plugin.yaml`)).status, 404)
+        for (const attempt of ['../graph/graph.yaml', '%2e%2e/graph/graph.yaml', '%252e%252e/index.js', 'missing.js']) {
+          assert.equal((await fetch(`${base}/plugins/dev-demo/${attempt}`)).status, 404, attempt)
+        }
+        const revisionBefore = dev && (dev as { revision?: string }).revision
+        assert.ok(revisionBefore)
+
+        const controller = new AbortController()
+        const events = await fetch(base + '/api/events', { signal: controller.signal })
+        const reader = events.body!.getReader()
+        try {
+          // Drain the initial connection comment before making changes.
+          await reader.read()
+          const nodesBefore = graph.nodesById
+          let previous: string | undefined = revisionBefore
+          for (const extension of ['js', 'mjs', 'css']) {
+            const count = reloads
+            fs.writeFileSync(path.join(dir, 'asset.' + extension), '/* changed */')
+            await eventually(async () => reloads, value => value > count)
+            const next = await fetch(base + '/api/plugins').then(res => res.json()) as Array<{ id: string; revision?: string }>
+            const revision = next.find(entry => entry.id === 'dev-demo')?.revision
+            assert.notEqual(revision, previous)
+            previous = revision
+            const event = await reader.read()
+            assert.match(new TextDecoder().decode(event.value), /graph-reloaded/)
+            assert.equal(graph.nodesById, nodesBefore)
+          }
+        } finally {
+          controller.abort()
+          await reader.cancel().catch(() => {})
+        }
         assert.deepEqual(fs.readFileSync(path.join(graphPath, 'graph.yaml')), graphYamlBefore)
       } finally {
         if (saved.w !== undefined) process.env.CORUM_FILE_WATCHER = saved.w

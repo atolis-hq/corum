@@ -379,6 +379,9 @@ export function startGraphFileWatcher(
     const file = path.resolve(root, filename)
     if (devDirs.some(dir => isInside(file, dir))) return { graph: false, plugins: true }
     if (file === path.join(path.resolve(graphPath), 'graph.yaml')) return { graph: true, plugins: true }
+    if (/\.(?:m?js|css)$/.test(file)) {
+      return pluginDirs.some(dir => isInside(file, dir)) ? { graph: false, plugins: true } : null
+    }
     if (packDirs.some(dir => isInside(file, dir))) return { graph: true, plugins: true }
     if (pluginDirs.some(dir => isInside(file, dir))) {
       return path.basename(file) === 'plugin.yaml' ? { graph: false, plugins: true } : null
@@ -416,8 +419,8 @@ export function startGraphFileWatcher(
   }
 
   function scheduleReload(root: string, filename?: string | Buffer | null): void {
-    // Development plugin directories react to any file; everything else only to YAML.
-    if (!devDirs.includes(root) && !isRelevantWatchEvent(filename)) return
+    // Development directories react to any file; registered plugin assets also refresh plugins.
+    if (!devDirs.includes(root) && !isRelevantWatchEvent(filename) && !/\.(?:m?js|css)$/.test(String(filename))) return
     // An event without a filename from a development directory can only mean plugin files changed.
     const found = filename
       ? classify(root, String(filename))

@@ -23,7 +23,7 @@ export type PluginRuntime = {
   statuses(): PluginStatus[]
   /** Directory of an enabled plugin, or null (unknown, disabled or unavailable). */
   enabledDir(id: string): string | null
-  /** Directories of registered standalone plugins, for the file watcher (their manifests). */
+  /** Directories of registered standalone plugins, for the file watcher (manifests and browser assets). */
   watchDirs(): string[]
 }
 

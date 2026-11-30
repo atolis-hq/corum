@@ -11,7 +11,7 @@ export type PluginStatus = {
   version: string
   status: PluginStatusValue
   reason?: string
-  /** Development plugins only: changes whenever a file in the plugin directory changes. */
+  /** Local standalone and development plugins: changes whenever a file in the plugin directory changes. */
   revision?: string
   manifest: PluginManifest
 }
