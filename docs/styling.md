@@ -167,6 +167,9 @@ html`<span className="tag edge-type-tag edge-coloured" style=${edgeTypeStyle(edg
 | `node-ref-link` | 1 | Link to another node. |
 | `quick-links` | 1 | Row of quick links (`QuickLinks`). |
 | `quick-link` | 1 | One quick link. |
+| `relation-row` | 2 | Aligned relationship row (`RelationRow`): tag, template badge, target with sub-path, metadata, fixed actions track. |
+| `lineage-pill` | 2 | Single-line field lineage summary button; toggles the lineage tray. |
+| `lineage-tray` | 2 | Recessed sub-row beneath a field row listing its upstream and downstream relation rows. |
 | `open-in` | 1 | Open in menu container (`OpenInMenu`). |
 | `open-in-trigger` | 1 | Open in menu button. |
 | `open-in-menu` | 1 | Open in popover list. |

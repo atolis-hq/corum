@@ -2223,6 +2223,149 @@ button {
   background: var(--border);
 }
 
+/* Field lineage: summary pill, inline tray and the shared relation rows (Connections, Namespace, lineage) */
+.field-row .name .field-description {
+  margin-top: 2px;
+  color: var(--muted-foreground);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.field-row .lineage {
+  white-space: nowrap;
+}
+
+.lineage-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+  color: var(--foreground);
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.lineage-pill:hover {
+  border-color: var(--border-strong);
+}
+
+.lineage-pill:focus-visible,
+.relation-row-link:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.field-row-flash {
+  background: color-mix(in oklch, var(--accent) 14%, var(--background));
+}
+
+.lineage-tray {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 14px 10px calc(32px + var(--field-depth, 0) * 24px);
+  border-bottom: 1px dashed var(--border);
+  background: color-mix(in oklch, var(--accent) 5%, var(--background));
+}
+
+.relation-list-label {
+  margin-bottom: 4px;
+}
+
+.relation-row {
+  display: grid;
+  grid-template-columns: minmax(84px, max-content) minmax(0, max-content) minmax(0, 1fr) max-content 64px;
+  gap: 10px;
+  align-items: center;
+  padding: 6px 0;
+  border-bottom: 1px dashed var(--border);
+  font-size: 12px;
+}
+
+.relation-row:last-child {
+  border-bottom: none;
+}
+
+.relation-row-link {
+  cursor: pointer;
+}
+
+.relation-row-link:hover .relation-name {
+  text-decoration: underline;
+}
+
+.relation-row-compact {
+  padding: 4px 0;
+}
+
+.relation-tag-derived {
+  border-style: dashed;
+}
+
+.relation-badge,
+.relation-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.relation-target {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  min-width: 0;
+}
+
+.relation-name {
+  font-size: 13px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.relation-subpath {
+  color: var(--muted-foreground);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.relation-via {
+  white-space: nowrap;
+}
+
+.relation-local {
+  color: var(--muted-foreground);
+}
+
+.relation-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .relation-row {
+    grid-template-columns: minmax(0, max-content) minmax(0, 1fr) 64px;
+  }
+
+  .relation-row > .relation-target {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
+  .relation-row > .relation-meta {
+    grid-column: 1 / 3;
+    grid-row: 3;
+  }
+}
+
 /* Generic state modifiers. Last in the file so they win over the single-class colour of the components they modify. */
 .state-disabled,
 .state-disabled:hover { color: var(--muted-foreground); cursor: not-allowed; }

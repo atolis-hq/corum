@@ -554,6 +554,21 @@ export const CLASSES = [
     "description": "One quick link."
   },
   {
+    "name": "relation-row",
+    "since": 2,
+    "description": "Aligned relationship row (the RelationRow component): relation tag, template badge, target with sub-path, metadata and a fixed actions track."
+  },
+  {
+    "name": "lineage-pill",
+    "since": 2,
+    "description": "Single-line summary button for a field's upstream and downstream lineage; toggles the lineage tray."
+  },
+  {
+    "name": "lineage-tray",
+    "since": 2,
+    "description": "Recessed sub-row beneath a field row listing its upstream and downstream relation rows."
+  },
+  {
     "name": "open-in",
     "since": 1,
     "description": "Container of the Open in menu (the OpenInMenu component)."

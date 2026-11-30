@@ -2,10 +2,94 @@ import React from 'react'
 import { NodeReference } from './node-reference.js'
 import { html } from './html.js'
 import { Icon, StateTag } from './ui.js'
+import { RelationRow, RelationList } from './relations.js'
+import { NodeLinks } from './node-links.js'
+import { useCtx } from './ctx-context.js'
 import {
   fieldLocalName, refName, refLocalSchemaName, fieldType, fieldRequirement,
-  fieldCardinality, fieldDetails, linkSummary,
+  fieldCardinality, fieldDescription, lineageLinks, fieldLocation, clusterNodeId,
 } from './schema-model.js'
+
+/* Scroll to and briefly highlight a field row on this page. Returns false when the row is not rendered. */
+function revealField(fieldId) {
+  const el = typeof document === 'undefined' ? null : document.querySelector(`[data-field-id="${CSS.escape(fieldId)}"]`);
+  if (!el) return false;
+  el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  el.classList.add('field-row-flash');
+  setTimeout(() => el.classList.remove('field-row-flash'), 1600);
+  return true;
+}
+
+function LineageSummary({ lineage, open, onToggle }) {
+  const { upstream, downstream } = lineage;
+  if (upstream.length + downstream.length === 0) return html`<span className="label-sm">-</span>`;
+  const label = [
+    upstream.length > 0 && `upstream ${upstream.length}`,
+    downstream.length > 0 && `downstream ${downstream.length}`,
+  ].filter(Boolean).join(', ');
+  return html`
+    <button type="button" className="lineage-pill" aria-expanded=${open} aria-label=${`Lineage: ${label}`} onClick=${onToggle}>
+      ${upstream.length > 0 && html`<span>← ${upstream.length}</span>`}
+      ${upstream.length > 0 && downstream.length > 0 && html`<span className="label-sm">·</span>`}
+      ${downstream.length > 0 && html`<span>→ ${downstream.length}</span>`}
+      <${Icon} name=${open ? 'caret-down' : 'caret-right'} size=${10} />
+    </button>
+  `;
+}
+
+function LineageEntry({ link, fromFieldId, templates }) {
+  const ctx = useCtx();
+  const local = link.rootId === clusterNodeId(fromFieldId);
+  const own = fieldLocation(fromFieldId);
+  const template = templates?.get(link.template);
+  const activate = () => {
+    if (revealField(link.otherId)) return;
+    const href = ctx?.hrefForNode(link.rootId);
+    if (href && ctx) ctx.navigate(href);
+  };
+  const name = !local && link.namespace && link.namespace !== own.namespace ? `${link.namespace}.${link.rootName}` : link.rootName;
+  return html`
+    <${RelationRow}
+      compact
+      derived=${link.derived}
+      tag=${link.relation}
+      badge=${local ? html`<span className="tag relation-local">local</span>` : undefined}
+      template=${link.template}
+      templateName=${template?.ui?.displayName ?? link.template}
+      name=${local ? link.schemaName : name}
+      subPath=${local ? `.${link.fieldName}` : link.path}
+      meta=${link.extractedFrom && html`<span className="mono mono-meta dim">${link.extractedFrom}</span>`}
+      actions=${!local && html`<${NodeLinks} nodeId=${link.rootId} surface="relations" />`}
+      onActivate=${activate}
+    />
+  `;
+}
+
+function LineageTray({ lineage, fieldId, depth }) {
+  const ctx = useCtx();
+  const templates = ctx?.templates ? new Map(ctx.templates.map(t => [t.name, t])) : null;
+  return html`
+    <div className="lineage-tray" style=${{ '--field-depth': depth }} data-testid="lineage-tray">
+      ${lineage.upstream.length > 0 && html`
+        <${RelationList} label="Upstream ←">
+          ${lineage.upstream.map(link => html`<${LineageEntry} key=${link.edge.id} link=${link} fromFieldId=${fieldId} templates=${templates} />`)}
+        <//>`}
+      ${lineage.downstream.length > 0 && html`
+        <${RelationList} label="Downstream →">
+          ${lineage.downstream.map(link => html`<${LineageEntry} key=${link.edge.id} link=${link} fromFieldId=${fieldId} templates=${templates} />`)}
+        <//>`}
+    </div>
+  `;
+}
+
+/* The Type cell: resolvable $ref types are clickable. */
+function FieldType({ field, display, full }) {
+  const ref = field.properties?.['$ref'];
+  const nodeId = ref && typeof ref === 'object' && 'nodeId' in ref ? ref.nodeId : null;
+  const title = full !== display ? full : undefined;
+  if (!nodeId || field.properties?.type) return html`<span title=${title}>${display}</span>`;
+  return html`<${NodeReference} nodeId=${nodeId} title=${title ?? nodeId}>${display}<//>`;
+}
 
 export function MappingInlineRows({
   mappingNode,
@@ -79,6 +163,7 @@ export function SchemaFieldRows({
   compact = false
 }) {
   const [collapsed, setCollapsed] = React.useState(new Set());
+  const [lineageOpen, setLineageOpen] = React.useState(new Set());
   const fields = model.fieldsBySchema.get(schemaNodeId) ?? [];
   if (fields.length === 0) {
     return html`
@@ -106,7 +191,15 @@ export function SchemaFieldRows({
     const childPrefix = `${prefix}${name}${c === 'array' ? '[].' : '.'}`;
     const nextVisited = new Set(visited);
     nextVisited.add(schemaNodeId);
-    const links = edges.filter(e => (e.from === field.id || e.to === field.id) && e.type !== 'has-field' && e.type !== 'has-value');
+    const lineage = lineageLinks(edges, field.id);
+    const hasLineage = lineage.upstream.length + lineage.downstream.length > 0;
+    const lineageIsOpen = hasLineage && lineageOpen.has(field.id);
+    const toggleLineage = () => setLineageOpen(prev => {
+      const next = new Set(prev);
+      next.has(field.id) ? next.delete(field.id) : next.add(field.id);
+      return next;
+    });
+    const description = fieldDescription(field.properties);
     const isCollapsed = collapsed.has(field.id);
     const typeDisplay = fieldType(field.properties, compact);
     const typeFull = compact ? fieldType(field.properties, false) : null;
@@ -114,15 +207,6 @@ export function SchemaFieldRows({
       const next = new Set(prev);
       next.has(field.id) ? next.delete(field.id) : next.add(field.id);
       return next;
-    });
-    const linkCells = links.map((edge, index) => {
-      const link = linkSummary(edge, field.id);
-      return html`
-        <${React.Fragment} key=${edge.id}>
-          ${index > 0 && html`<span key=${`sep-${edge.id}`}>${' '}</span>`}
-          <${NodeReference} nodeId=${link.targetNodeId} title=${link.title}>${link.direction} ${link.label}<//>
-        <//>
-      `
     });
     const children = canExpandMapping
       ? html`<${MappingInlineRows} mappingNode=${mappingNode} depth=${depth + 1} model=${model} edges=${edges} compact=${compact} />`
@@ -144,7 +228,7 @@ export function SchemaFieldRows({
       `
     return html`
       <${React.Fragment} key=${field.id}>
-        <div className=${`field-row${depth > 0 ? ' nested' : ''}`} style=${{ '--field-depth': depth }}>
+        <div className=${`field-row${depth > 0 ? ' nested' : ''}`} style=${{ '--field-depth': depth }} data-field-id=${field.id}>
           <div
             className="gutter"
             style=${isExpandable ? { cursor: 'pointer' } : undefined}
@@ -152,13 +236,17 @@ export function SchemaFieldRows({
           >
             ${isExpandable && html`<${Icon} name=${isCollapsed ? 'caret-right' : 'caret-down'} size=${11} />`}
           </div>
-          <div className="name">${compact ? name : `${prefix}${name}`}</div>
-          <div className="type" title=${typeFull !== typeDisplay ? typeFull : undefined}>${typeDisplay}</div>
+          <div className="name">
+            <div>${compact ? name : `${prefix}${name}`}</div>
+            ${description && html`<div className="field-description">${description}</div>`}
+          </div>
+          <div className="type"><${FieldType} field=${field} display=${typeDisplay} full=${typeFull ?? typeDisplay} /></div>
           <div className="cardinality">${canExpandMapping ? 'map' : fieldCardinality(field.properties)}</div>
           <div className="req">${fieldRequirement(field.properties)}</div>
           <div className="state"><${StateTag} state=${field.state} /></div>
-          <div className="lineage">${links.length > 0 ? linkCells : fieldDetails(field.properties, compact)}</div>
+          <div className="lineage"><${LineageSummary} lineage=${lineage} open=${lineageIsOpen} onToggle=${toggleLineage} /></div>
         </div>
+        ${lineageIsOpen && html`<${LineageTray} lineage=${lineage} fieldId=${field.id} depth=${depth} />`}
         ${isExpandable && !isCollapsed && children}
       <//>
     `

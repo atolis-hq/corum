@@ -1,6 +1,6 @@
 /* Generic namespace overview: owned nodes plus inbound and outbound edges. Knows nothing about specific kinds. */
-import { html, getDisplayName, kindColour, edgeTypeStyle, hrefForExplorerView } from 'corum:ui'
-import { useApi, useCtx } from 'corum:ui/react'
+import { html, getDisplayName, kindColour, hrefForExplorerView, RelationRow, StateTag, StabilityTag } from 'corum:ui'
+import { useApi, useCtx, NodeLinks } from 'corum:ui/react'
 import { namespaceEdges } from './nav.js'
 
 const templateLabel = template => template?.ui?.displayName ?? template?.name ?? ''
@@ -31,12 +31,26 @@ function EdgeList({ title, edges, endpoint, graph, error, linkProps }) {
         ${graph === null && !error && html`<div className="label-sm">Loading…</div>`}
         ${error && html`<div className="text-warning">Error loading edges: ${error}</div>`}
         ${graph !== null && edges.length === 0 && html`<div className="label-sm">None.</div>`}
-        ${edges.map(edge => html`
-          <div key=${edge.id} style=${{ display: 'flex', alignItems: 'center', gap: 8, padding: '5px 0' }}>
-            <span className="tag edge-type-tag edge-coloured" style=${edgeTypeStyle(edge.type)}>${edge.type}</span>
-            <${NodeLink} id=${edge[endpoint]} ...${linkProps} />
-          </div>
-        `)}
+        ${edges.map(edge => {
+          const id = edge[endpoint]
+          const node = linkProps.nodeMap.get(id)
+          const template = node ? linkProps.templateMap.get(node.template) : null
+          return html`
+            <${RelationRow}
+              key=${edge.id}
+              tag=${edge.type}
+              edgeType=${edge.type}
+              template=${node?.template}
+              templateName=${template ? templateLabel(template) : node?.template}
+              name=${getDisplayName(id)}
+              subPath=${id}
+              title=${id}
+              meta=${node && html`<${StateTag} state=${node.state} /><${StabilityTag} stability=${node.stability} />`}
+              actions=${html`<${NodeLinks} nodeId=${id} surface="relations" />`}
+              onActivate=${() => linkProps.onOpen(id)}
+            />
+          `
+        })}
       </div>
     </div>
   `

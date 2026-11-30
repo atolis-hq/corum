@@ -94,7 +94,7 @@ function SchemaListCard({ nodes, allNodes, edges, anchorIdForNode, overlayFields
                   <div className="label-xs">Collection</div>
                   <div className="label-xs">Req</div>
                   <div className="label-xs">State</div>
-                  <div className="label-xs">Links</div>
+                  <div className="label-xs">Lineage</div>
                 </div>
                 <${SchemaFieldRows}
                   schemaNodeId=${schema.id}
