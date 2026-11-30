@@ -16,9 +16,7 @@ import {
   getKindRegistry,
   getLineage,
   getNamespaces,
-  getStructuralNodeTemplates,
-  isLiveEdge,
-  isVisibleEdgeType,
+  extractSubgraph,
   listNodes,
   searchNodes,
   searchNodesRanked,
@@ -580,27 +578,28 @@ export function createApp(
         targetGraph = await getGraphForRef(req.query.ref, multiCache, graph)
       }
 
-      const filterTemplates = Array.isArray(req.query.templates)
-        ? req.query.templates.filter((template): template is string => typeof template === 'string')
-        : typeof req.query.templates === 'string' && req.query.templates
-          ? [req.query.templates]
-          : undefined
-      const filterExcludeTemplates = Array.isArray(req.query.exclude_templates)
-        ? req.query.exclude_templates.filter((template): template is string => typeof template === 'string')
-        : undefined
-      const excludeSet = filterTemplates?.length
-        ? null
-        : filterExcludeTemplates?.length
-          ? new Set(filterExcludeTemplates)
-          : getStructuralNodeTemplates(targetGraph)
+      const list = (value: unknown): string[] | undefined => {
+        const values = (Array.isArray(value) ? value : [value])
+          .filter((item): item is string => typeof item === 'string')
+          .flatMap(item => item.split(',')).map(item => item.trim()).filter(Boolean)
+        return values.length ? values : undefined
+      }
+      const bool = (value: unknown): boolean => typeof value === 'string' && /^(true|1|yes|on)$/i.test(value)
+      const subgraph = extractSubgraph(targetGraph, {
+        templates: list(req.query.templates), excludeTemplates: list(req.query.exclude_templates),
+        namespaces: list(req.query.namespaces), kinds: list(req.query.kinds),
+        state: list(req.query.state) as ListNodesFilter['state'],
+        stability: list(req.query.stability) as ListNodesFilter['stability'],
+        edgeTypes: list(req.query.edge_types), includeBoundary: bool(req.query.include_boundary),
+        excludeRedundantEdges: bool(req.query.exclude_redundant_edges),
+      })
 
       const namespaces = getNamespaces(targetGraph)
-      const nodes: Array<{ id: string; template: string; namespace: string; kind: string; state: string; stability: string; parentId: string | null }> = []
-      for (const node of targetGraph.nodesById.values()) {
-        if (filterTemplates?.length && !filterTemplates.includes(node.template)) continue
-        if (excludeSet?.has(node.template)) continue
+      const nodes: Array<{ id: string; template: string; namespace: string; kind: string; state: string; stability: string; parentId: string | null; external?: true }> = []
+      for (const node of subgraph.nodes) {
         const ownership = getNavigationOwnership(targetGraph, node)
         nodes.push({
+          ...(node.external ? { external: true as const } : {}),
           id: node.id,
           template: node.template,
           namespace: node.namespace,
@@ -616,14 +615,7 @@ export function createApp(
       for (const n of nodes) {
         if (n.parentId && !nodeIds.has(n.parentId)) n.parentId = null
       }
-      const edges = []
-      for (const edgeList of targetGraph.edgesByFrom.values()) {
-        for (const edge of edgeList) {
-          if (!isLiveEdge(edge) || !isVisibleEdgeType(targetGraph, edge.type)) continue
-          if (!nodeIds.has(edge.from) || !nodeIds.has(edge.to)) continue
-          edges.push({ id: edge.id, from: edge.from, to: edge.to, type: edge.type })
-        }
-      }
+      const edges = subgraph.edges.map(({ id, from, to, type }) => ({ id, from, to, type }))
 
       res.json({ nodes, edges })
     } catch (err) {

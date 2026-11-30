@@ -176,6 +176,79 @@ export function listNodes(graph: Graph, filter: ListNodesFilter = {}): Node[] {
   })
 }
 
+export type ExtractSubgraphOptions = ListNodesFilter & {
+  namespaces?: string[]
+  kinds?: string[]
+  edgeTypes?: string[]
+  includeBoundary?: boolean
+  excludeRedundantEdges?: boolean
+}
+
+/** Extract a self-contained visible graph and optional one-hop boundary peers. */
+export function extractSubgraph(graph: Graph, options: ExtractSubgraphOptions = {}): {
+  nodes: Array<Node & { external?: true }>; edges: Edge[]
+} {
+  const { namespace, kind, namespaces = [], kinds = [], ...filter } = options
+  const ns = new Set([...namespaces, ...(namespace === undefined ? [] : [namespace])])
+  const ks = new Set([...kinds, ...(kind === undefined ? [] : [kind])])
+  const info = getNamespaces(graph)
+  const effective = !filter.templates?.length && !filter.excludeTemplates?.length
+    ? { ...filter, excludeTemplates: [...getStructuralNodeTemplates(graph)] } : filter
+  const nodes: Array<Node & { external?: true }> = listNodes(graph, effective).filter(node =>
+    (!ns.size || ns.has(node.namespace)) && (!ks.size || ks.has(info.get(node.namespace)?.kind ?? 'component')))
+  const scoped = new Set(nodes.map(node => node.id))
+  const boundary = options.includeBoundary && (ns.size || ks.size || options.templates?.length ||
+    options.excludeTemplates?.length || options.state !== undefined || options.stability !== undefined)
+  let edges = [...graph.edgesByFrom.values()].flat().filter(edge =>
+    isLiveEdge(edge) && isVisibleEdgeType(graph, edge.type) &&
+    (!options.edgeTypes?.length || options.edgeTypes.includes(edge.type)) &&
+    graph.nodesById.has(edge.from) && graph.nodesById.has(edge.to) &&
+    (boundary ? scoped.has(edge.from) || scoped.has(edge.to) : scoped.has(edge.from) && scoped.has(edge.to)))
+  const included = new Set(scoped)
+  for (const edge of edges) for (const id of [edge.from, edge.to]) {
+    if (included.has(id)) continue
+    nodes.push({ ...graph.nodesById.get(id)!, external: true })
+    included.add(id)
+  }
+  if (options.excludeRedundantEdges) edges = reduceSubgraphEdges(graph, edges)
+  return { nodes, edges }
+}
+
+/** Remove shortcuts sequentially so every alternate path survives later removals. */
+function reduceSubgraphEdges(graph: Graph, edges: Edge[]): Edge[] {
+  const groups = new Map<string, Edge[]>()
+  for (const edge of edges) {
+    const category = getEdgeTypeDef(graph, edge.type)?.category
+    if (!category) continue
+    const group = groups.get(category) ?? []
+    group.push(edge)
+    groups.set(category, group)
+  }
+  const removed = new Set<Edge>()
+  for (const group of groups.values()) {
+    const adjacency = new Map<string, Edge[]>()
+    for (const edge of group) {
+      const outgoing = adjacency.get(edge.from) ?? []
+      outgoing.push(edge)
+      adjacency.set(edge.from, outgoing)
+    }
+    const reachable = (from: string, to: string, skip?: Edge): boolean => {
+      const seen = new Set([from]), queue = [from]
+      for (let i = 0; i < queue.length; i++) for (const edge of adjacency.get(queue[i]) ?? []) {
+        if (removed.has(edge) || edge === skip) continue
+        if (skip && edge.from === skip.from && edge.to === skip.to) continue
+        if (edge.to === to) return true
+        if (!seen.has(edge.to)) { seen.add(edge.to); queue.push(edge.to) }
+      }
+      return false
+    }
+    // All internal edges of strongly connected portions are retained.
+    const cyclic = new Set(group.filter(edge => edge.from === edge.to || reachable(edge.to, edge.from)))
+    for (const edge of group) if (!cyclic.has(edge) && reachable(edge.from, edge.to, edge)) removed.add(edge)
+  }
+  return edges.filter(edge => !removed.has(edge))
+}
+
 /** Whether a node belongs to an owner's transitive materialized parent chain. */
 export function isOwnedDescendant(graph: Pick<Graph, 'nodesById'>, nodeId: string, ownerId: string): boolean {
   const seen = new Set<string>([nodeId])

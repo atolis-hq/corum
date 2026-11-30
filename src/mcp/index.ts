@@ -13,10 +13,8 @@ import {
   getLinkedFields,
   getKindRegistry,
   getNamespaces,
-  getStructuralNodeTemplates,
+  extractSubgraph,
   getVisibleEdgeTypes,
-  isLiveEdge,
-  isVisibleEdgeType,
   listNodes,
   searchNodes,
   type GetLineageOptions,
@@ -450,24 +448,19 @@ export function createMcpHandlers(graph: Graph, source?: GraphSource, cache?: Mu
     get_graph(args) {
       const run = (targetGraph: Graph): ToolResult => {
         const filter = parseListNodesFilter(args.filter)
-        const effectiveFilter: ListNodesFilter = (!filter.templates?.length && !filter.excludeTemplates?.length)
-          ? { ...filter, excludeTemplates: [...getStructuralNodeTemplates(targetGraph)] }
-          : filter
-
-        const nodes = listNodes(targetGraph, effectiveFilter)
-          .map(node => summarizeNode(node, includesProvenance(args)))
-
+        const filterArg = args.filter as Record<string, unknown> | undefined
+        const subgraph = extractSubgraph(targetGraph, {
+          ...filter, namespaces: toStringArray(filterArg?.namespaces), kinds: toStringArray(filterArg?.kinds),
+          edgeTypes: toStringArray(args.edge_types),
+          includeBoundary: args.include_edges === true && args.include_boundary === true,
+          excludeRedundantEdges: args.exclude_redundant_edges === true,
+        })
+        const nodes = subgraph.nodes.map(node => ({
+          ...summarizeNode(node, includesProvenance(args)), ...(node.external ? { external: true } : {}),
+        }))
         const payload: Record<string, unknown> = { nodes }
         if (args.include_edges === true) {
-          const nodeIds = new Set(nodes.map(node => node.id))
-          const edges: Array<{ id: string; from: string; to: string; type: string }> = []
-          for (const edgeList of targetGraph.edgesByFrom.values()) {
-            for (const edge of edgeList) {
-              if (!isLiveEdge(edge) || !isVisibleEdgeType(targetGraph, edge.type) || !nodeIds.has(edge.from) || !nodeIds.has(edge.to)) continue
-              edges.push({ id: edge.id, from: edge.from, to: edge.to, type: edge.type })
-            }
-          }
-          payload.edges = edges
+          payload.edges = subgraph.edges.map(({ id, from, to, type }) => ({ id, from, to, type }))
         }
 
         return formatResult(payload, args.format, getCompactKeys(args))
@@ -1070,12 +1063,17 @@ export function getMcpToolDefinitions(): ToolDefinition[] {
               templates: { type: 'array', items: { type: 'string' } },
               exclude_templates: { type: 'array', items: { type: 'string' } },
               namespace: { type: 'string' },
+              namespaces: { type: 'array', items: { type: 'string' } },
+              kinds: { type: 'array', items: { type: 'string' } },
               kind: { type: 'string' },
               state: { oneOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }] },
               stability: { oneOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }] },
             },
           },
           include_edges: { type: 'boolean', description: 'Include semantic edges. Default false.' },
+          include_boundary: { type: 'boolean', description: 'With include_edges, include one-hop external peers of scoped nodes.' },
+          edge_types: { type: 'array', items: { type: 'string' } },
+          exclude_redundant_edges: { type: 'boolean', description: 'Remove category shortcuts while preserving reachability.' },
           include_provenance: PROVENANCE_PARAM,
           branch: BRANCH_READ_PARAM,
           ...IO_PARAMS,

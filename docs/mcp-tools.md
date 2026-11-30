@@ -143,3 +143,25 @@ Every tool accepts:
 Node-returning tools accept `include_provenance: true` to include
 `extractedFrom`, `lastModifiedAt`, `derivation` and `derivedBy`, which are
 omitted by default.
+
+### Scoped graph queries
+
+`get_graph` accepts `filter.namespaces` (unioned with the singular `namespace`),
+`kinds`, templates, exclusions, state and stability. Filters combine conjunctively.
+With `include_edges: true`, set `include_boundary: true` to include inbound and
+outbound one-hop peers, marked `external: true`. Boundary peers use the usual node
+summary and respect `include_provenance`. No second-hop edges are included.
+`edge_types` narrows visible live edges. Edges remain omitted by default.
+
+HTTP `GET /api/graph` supports `namespaces`, `kinds`, `templates`,
+`exclude_templates`, `state`, `stability`, and `edge_types` as scalar,
+comma-separated, or repeated parameters. `include_boundary=true` enables the same
+boundary behavior. Boolean flags also accept 1, yes and on (case insensitive);
+false, 0, no and off disable them. Boundary expansion requires an active node filter.
+
+Both surfaces accept `exclude_redundant_edges` (default false). Reduction preserves
+directed reachability per declared edge category, retains cycle-internal edges,
+and removes shortcuts only when a surviving path of at least two hops exists.
+Parallel direct types alone do not replace one another; unknown edge types remain.
+Structural node templates are excluded by default unless templates or exclusions
+are explicitly selected. Structural, hidden and removed edges are always omitted.
