@@ -1806,7 +1806,7 @@ describe('web server', () => {
       assert.match(app, /refreshAllData\(\);\s*\};/)
       assert.match(app, /pluginsChangedOnServer\(\)/)
       assert.match(app, /refreshToken/)
-      assert.match(app, /fetch\(`\/api\/cluster\?nodeId=\$\{encodeURIComponent\(nodeId\)\}&includeEdges=maps-to,derived-from,reads,uses-type,triggers,produces,calls,implements\$\{refParam\}\$\{overlayParam\}`, \{ signal: controller.signal \}\)/)
+      assert.match(app, /fetch\(`\/api\/cluster\?nodeId=\$\{encodeURIComponent\(nodeId\)\}&includeCategories=semantic,lineage&expand=types\$\{refParam\}\$\{overlayParam\}`, \{ signal: controller.signal \}\)/)
     })
 
     it('app: SchemaCard receives the whole cluster plus included nodes as allNodes', () => {
@@ -1832,9 +1832,8 @@ describe('web server', () => {
       assert.match(primitives, /return nodeId\.slice\(0, fieldIdx\)\.split\('\.'\)\.pop\(\) \?\? null;/)
     })
 
-    it('app: rootSpecializedTemplates handles Schema and EnumDefinition nodes', () => {
-      assert.match(app, /const rootSpecializedTemplates = new Set\(\['Schema', 'EnumDefinition'\]\);/)
-      assert.match(app, /const rootSpecializedNodes = rootSpecializedTemplates\.has\(root\.template\) \? \[\[root\.template, \[root\]\]\] : \[\];/)
+    it('app: data roles select specialised root rendering', () => {
+      assert.match(app, /const rootSpecializedNodes = dataNode\(root\) \? \[\[root\.template, \[root\]\]\] : \[\];/)
       assert.match(app, /const displayEntries = \[\.\.\.containerEntries, \.\.\.rootSpecializedNodes, .*childDisplayEntries/)
     })
 

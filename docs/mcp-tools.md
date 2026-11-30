@@ -38,7 +38,7 @@ read/write workflow, output formats and graph-completeness caveats.
 | `get_graph` | The semantic graph as `{ nodes, edges }`, excluding structural templates and edges by default |
 | `find_paths` | Find bounded shortest chains between known nodes or namespaces |
 | `get_lineage` | Traverse lineage from one or more start nodes |
-| `get_linked_fields` | `maps-to` edges touching fields owned by a root node; optional `field` (name or full ID) limits to one field |
+| `get_linked_fields` | Visible lineage-category edges touching fields owned by a root node; optional `field` (name or full ID) limits to one field |
 | `list_branches` | Branches and their load status |
 | `diff_branch` | Diff a branch against the default branch |
 
@@ -96,6 +96,14 @@ Direction "both" runs upstream and downstream traversals independently from the
 original start IDs; it cannot switch direction at the intermediate model in one
 writer query. Results cover modeled relationships only: missing edges do not
 prove absence of impact. Verify against the relevant clusters and source.
+
+### Referenced type trees
+
+Pass `expand_types: true` to `get_cluster` or `get_linked_fields` to follow outbound semantic references from data-role nodes and their owned children to other data-role nodes. Expansion includes owned fields and values and one hop of visible lineage. It never follows inbound consumers or operational targets. Cycles are visited once; at most 500 additional nodes are included, and `expansion.truncated` reports when the limit cuts off the tree.
+
+Without this option, cluster payloads retain their existing shape. With `collapse_schemas: true`, `get_cluster` also returns compact expanded types in `types`, keyed by full node ID. Raw included nodes still require `include_descendants: true`; edge lists require `include_edges: true`. Added items omit provenance and bookkeeping. `get_linked_fields` defaults to every visible lineage-category type, including pack types; `edge_types` explicitly narrows that set and `field` filters expanded fields too.
+
+The web equivalent is `/api/cluster?nodeId=…&expand=types`. `includeCategories=semantic,lineage` selects visible edge types by category. Node pages request these options; other views retain their existing requests.
 
 ### Tips
 

@@ -1,7 +1,14 @@
+import { CORE_EDGE_TYPES } from '../src/loader/constants.js'
+import { loadGraph } from '../src/loader/index.js'
+import { getTemplateRole } from '../src/graph/roles.js'
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+
+const { setGraphMetadata } = await import(pathToFileURL(path.join(process.cwd(), 'web/sdk/graph-metadata.js')).href)
+const metadataGraph = await loadGraph({ graphPath: path.join(process.cwd(), 'fixtures/sample-graph') })
+setGraphMetadata([...metadataGraph.templates.values()].map(t => ({ name: t.name, role: getTemplateRole(metadataGraph.templates, t.name) })), Object.values(CORE_EDGE_TYPES))
 
 const WEB = path.join(process.cwd(), 'web')
 const { scopeClusterToNode, classifyEdges } = await import(pathToFileURL(path.join(WEB, 'host', 'node-scope.js')).href)

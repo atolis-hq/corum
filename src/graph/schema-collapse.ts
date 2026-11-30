@@ -1,5 +1,5 @@
 import type { Edge, Graph, Node } from '../schema/index.js'
-import { getStructuralNodeTemplates, isLiveEdge, isVisibleEdgeType, isOwnedDescendant } from './index.js'
+import { getEdgeTypeDef, getStructuralNodeTemplates, isLiveEdge, isVisibleEdgeType, isOwnedDescendant } from './index.js'
 import { getTemplateRole } from './roles.js'
 import type { ClusterViewResult } from './index.js'
 
@@ -23,8 +23,6 @@ export type CollapsedClusterResult = {
   edges: Edge[]
   includedNodes: Node[]
 }
-
-const FIELD_EDGE_TYPES = new Set(['maps-to', 'derived-from'])
 
 export function collapseClusterSchemas(graph: Graph, cluster: ClusterViewResult): CollapsedClusterResult {
   const rootId = cluster.root.id
@@ -185,7 +183,7 @@ function buildField(
   // Gather outbound field edges that cross the cluster boundary
   const fieldEdges: Record<string, string[]> = {}
   for (const e of graph.edgesByFrom.get(fieldNode.id) ?? []) {
-    if (!FIELD_EDGE_TYPES.has(e.type) || !isLiveEdge(e)) continue
+    if (getEdgeTypeDef(graph, e.type)?.category !== 'lineage' || !isVisibleEdgeType(graph, e.type) || !isLiveEdge(e)) continue
     if (isOwnedDescendant(graph, e.to, rootId)) continue
     const targets = fieldEdges[e.type] ?? []
     targets.push(e.to)
@@ -220,4 +218,29 @@ function buildMappingField(mapNode: Node, graph: Graph, seen: Set<string>): Coll
     : valueField
 
   return { type: 'map', key, value }
+}
+
+/** Compact referenced data nodes keyed by full ID, avoiding cross-namespace name collisions. */
+export function collapseTypeNodes(graph: Graph, nodes: Node[]): Record<string, Record<string, CollapsedField> | { values: string[] }> {
+  const children = new Map<string, Node[]>()
+  for (const node of nodes) {
+    if (!node.parentId) continue
+    const list = children.get(node.parentId) ?? []
+    list.push(node)
+    children.set(node.parentId, list)
+  }
+  const result: Record<string, Record<string, CollapsedField> | { values: string[] }> = {}
+  for (const node of nodes) {
+    const role = getTemplateRole(graph.templates, node.template)
+    if (role !== 'type-container' && role !== 'enum-container') continue
+    const owned = children.get(node.id) ?? []
+    const fields = owned.filter(child => getTemplateRole(graph.templates, child.template) === 'field')
+    if (role === 'enum-container' || (fields.length === 0 && owned.some(child => getTemplateRole(graph.templates, child.template) === 'value'))) {
+      result[node.id] = { values: owned.filter(child => getTemplateRole(graph.templates, child.template) === 'value').map(child => String(child.properties.name ?? child.id.split('.').pop())) }
+      continue
+    }
+    const mappings = new Map(owned.filter(child => getTemplateRole(graph.templates, child.template) === 'mapping').map(child => [child.id.split('.').pop()!, child]))
+    result[node.id] = Object.fromEntries(fields.map(field => [field.id.split('.').pop()!, buildField(field, graph, node.id, mappings)]))
+  }
+  return result
 }

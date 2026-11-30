@@ -134,6 +134,20 @@ do); the default is `bidirectional`. Core types cannot be overridden. The catego
 decides how tools treat the type: summary counts, lineage defaults and
 collapse filtering.
 
+Lineage types may declare `flow: forward` (data flows from `from` to `to`) or `flow: reverse`, plus `labels.outgoing` and `labels.incoming` for field-lineage trays. Missing flow defaults to forward; missing labels use the type name. Invalid flow values or non-string labels are load errors. For example:
+
+```yaml
+edge-types:
+  computed-from:
+    category: lineage
+    flow: reverse
+    labels:
+      outgoing: computed from
+      incoming: computes
+```
+
+Field traversal and path finding use flow metadata. Root-level relationships retain their authored direction. Node pages show visible semantic connections except references to data-role nodes, which appear in schema/enum cards instead. Inherited template roles work the same as direct roles.
+
 An edge type may also set a display `colour` and a `line` style for the web UI:
 
 ```yaml

@@ -6,6 +6,9 @@ import { pathToFileURL } from 'node:url'
 import {
   computeClusterOverlay,
   expandExternalNodes,
+  expandTypeTree,
+  leanTypeNode,
+  leanTypeEdge,
   getCluster,
   getClusterView,
   getGraphSummary,
@@ -34,7 +37,7 @@ import { createGraphRuntimeConfig } from '../source/config.js'
 import type { GraphSource } from '../source/index.js'
 import { createMultiGraphCache, replaceGraph, startGraphFileWatcher, startWebServer, type MultiGraphCache } from '../web/server.js'
 import { buildUsageGuidePrompt } from './prompts/usage-guide.js'
-import { collapseClusterSchemas } from '../graph/schema-collapse.js'
+import { collapseClusterSchemas, collapseTypeNodes } from '../graph/schema-collapse.js'
 import { compactKeys, getSerializer } from './serializers.js'
 
 type ToolContent = { type: 'text'; text: string }
@@ -397,13 +400,20 @@ export function createMcpHandlers(graph: Graph, source?: GraphSource, cache?: Mu
           if (!clusterIds.has(edge.to)) externalIds.add(edge.to)
         }
         const cluster = { ...rawCluster, includedNodes: expandExternalNodes(targetGraph, externalIds) }
+        const originalIds = new Set([...clusterIds, ...cluster.includedNodes.map(n => n.id)])
+        const originalEdges = new Set(cluster.edges.map(e => e.id))
+        const expansion = args.expand_types === true ? expandTypeTree(targetGraph, originalIds) : undefined
+        if (expansion) {
+          cluster.includedNodes.push(...expansion.nodeIds.filter(id => !originalIds.has(id)).map(id => targetGraph.nodesById.get(id)!))
+          cluster.edges.push(...expansion.edges.filter(e => !originalEdges.has(e.id)))
+        }
+        const projectNode = (node: import('../schema/index.js').Node) => originalIds.has(node.id) ? fullNode(node, includesProvenance(args)) : leanTypeNode(node)
+        const projectEdge = (edge: Edge) => originalEdges.has(edge.id) ? mapEdge(edge, getEdgeOutputOptions(args)) : leanTypeEdge(edge)
         const includeProvenance = includesProvenance(args)
         const collapseSchemas = args.collapse_schemas !== false
         const includeEdges = args.include_edges === true
         const includeDescendants = args.include_descendants === true
         const nodeTypes = toStringArray(args.node_types)
-        const edgeOptions = getEdgeOutputOptions(args)
-
         let clusterPayload: Record<string, unknown>
         if (collapseSchemas) {
           const collapsed = collapseClusterSchemas(targetGraph, cluster)
@@ -426,9 +436,9 @@ export function createMcpHandlers(graph: Graph, source?: GraphSource, cache?: Mu
             },
             ...(includeDescendants ? {
               descendants: filteredDescendants.map(node => fullNode(node, includeProvenance)),
-              includedNodes: filteredIncludedNodes.map(node => fullNode(node, includeProvenance)),
+              includedNodes: filteredIncludedNodes.map(projectNode),
             } : {}),
-            ...(includeEdges ? { edges: collapsed.edges.map(e => mapEdge(e, edgeOptions)) } : {}),
+            ...(includeEdges ? { edges: collapsed.edges.map(projectEdge) } : {}),
           }
         } else {
           let filteredDescendants = cluster.descendants
@@ -445,9 +455,15 @@ export function createMcpHandlers(graph: Graph, source?: GraphSource, cache?: Mu
             root: fullNode(cluster.root, includeProvenance),
             ...(includeDescendants ? {
               descendants: filteredDescendants.map(node => fullNode(node, includeProvenance)),
-              includedNodes: filteredIncludedNodes.map(node => fullNode(node, includeProvenance)),
+              includedNodes: filteredIncludedNodes.map(projectNode),
             } : {}),
-            ...(includeEdges ? { edges: cluster.edges.map(e => mapEdge(e, edgeOptions)) } : {}),
+            ...(includeEdges ? { edges: cluster.edges.map(projectEdge) } : {}),
+          }
+        }
+        if (expansion) {
+          clusterPayload.expansion = { truncated: expansion.truncated }
+          if (collapseSchemas) {
+            clusterPayload.types = collapseTypeNodes(targetGraph, expansion.nodeIds.map(id => targetGraph.nodesById.get(id)!))
           }
         }
         if (overlayRefs.length === 0 || !source || !branchRef) {
@@ -602,15 +618,19 @@ export function createMcpHandlers(graph: Graph, source?: GraphSource, cache?: Mu
 
     get_linked_fields(args) {
       const run = (targetGraph: Graph): ToolResult => {
-        const linkedOptions: { field?: string; edgeTypes?: string[] } = {}
+        const linkedOptions: { field?: string; edgeTypes?: string[]; expandTypes?: boolean } = { expandTypes: args.expand_types === true }
         if (typeof args.field === 'string' && args.field) linkedOptions.field = args.field
         if (Array.isArray(args.edge_types) && args.edge_types.length > 0) linkedOptions.edgeTypes = args.edge_types.map(String)
         const linked = getLinkedFields(targetGraph, String(args.node_id), linkedOptions)
+        const original = linked.expansion ? getLinkedFields(targetGraph, String(args.node_id), { ...linkedOptions, expandTypes: false }) : linked
+        const originalNodes = new Set(original.nodes.map(n => n.id))
+        const originalEdges = new Set(original.edges.map(e => e.id))
         const incProv = includesProvenance(args)
         const edgeOptions = getEdgeOutputOptions(args)
         return formatResult({
-          edges: linked.edges.map(e => mapEdge(e, edgeOptions)),
-          nodes: linked.nodes.map(node => fullNode(node, incProv)),
+          ...(linked.expansion ? { expansion: linked.expansion } : {}),
+          edges: linked.edges.map(e => originalEdges.has(e.id) ? mapEdge(e, edgeOptions) : leanTypeEdge(e)),
+          nodes: linked.nodes.map(node => originalNodes.has(node.id) ? fullNode(node, incProv) : leanTypeNode(node)),
         }, args.format, getCompactKeys(args))
       }
 
@@ -1078,6 +1098,7 @@ export function getMcpToolDefinitions(): ToolDefinition[] {
         required: ['node_id'],
         properties: {
           node_id: { type: 'string', description: 'Fully qualified node ID.' },
+          expand_types: { type: 'boolean', description: 'Expand outbound data type trees and one hop of field lineage (cap 500 added nodes). Default false; returns expansion.truncated.' },
           edge_types: { type: 'array', items: { type: 'string' }, description: 'External-node edge types to follow. Default: all semantic.' },
           collapse_schemas: { type: 'boolean', description: 'Collapse schema/enum children into compact schemas+enums blocks on the root. Default true.' },
           include_descendants: { type: 'boolean', description: 'Include owned descendants (operations, commands, events). Opt-in; can be large. Default false.' },
@@ -1182,14 +1203,15 @@ export function getMcpToolDefinitions(): ToolDefinition[] {
     },
     {
       name: 'get_linked_fields',
-      description: 'Field edges touching fields owned by the given root node: maps-to (a copy) and derived-from (a computation; the edge points from the computed field to its input). Each edge keeps its type. Pass edge_types ["maps-to"] for copies only. Pass field to limit to one field and keep the payload small.',
+      description: 'Visible lineage-category edges touching fields owned by the given root node. Pack lineage types are included by default; edge_types narrows the set. Pass field to limit to one field, or expand_types to include referenced data types.',
       inputSchema: {
         type: 'object',
         required: ['node_id'],
         properties: {
           node_id: { type: 'string', description: 'Fully qualified root node ID.' },
+          expand_types: { type: 'boolean', description: 'Include referenced type fields recursively, bounded to 500 added nodes. Default false.' },
           field: { type: 'string', description: 'Only edges touching this owned field: exact field name (e.g. PayFrequency; matches any schema under the root) or full field node ID. Unknown field returns empty.' },
-          edge_types: { type: 'array', items: { type: 'string' }, description: 'Field edge types to return. Default: ["maps-to", "derived-from"]. Use ["maps-to"] for copies only.' },
+          edge_types: { type: 'array', items: { type: 'string' }, description: 'Field edge types to return. Default: all visible lineage-category types. Use ["maps-to"] for copies only.' },
           include_edge_ids: EDGE_IDS_PARAM,
           include_provenance: PROVENANCE_PARAM,
           branch: BRANCH_READ_PARAM,

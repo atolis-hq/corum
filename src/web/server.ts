@@ -14,6 +14,9 @@ import {
   getGraphRollup,
   type GraphRollupOptions,
   expandExternalNodes,
+  expandTypeTree,
+  leanTypeNode,
+  leanTypeEdge,
   getKindLabel,
   getKindRegistry,
   getLineage,
@@ -526,6 +529,8 @@ export function createApp(
         name: def.name,
         category: def.category,
         hidden: def.hidden ?? false,
+        ...(def.flow !== undefined && { flow: def.flow }),
+        ...(def.labels !== undefined && { labels: def.labels }),
         ...(def.colour !== undefined && { colour: def.colour }),
         ...(def.line !== undefined && { line: def.line }),
       })))
@@ -793,7 +798,7 @@ export function createApp(
         targetGraph = await getGraphForRef(req.query.ref, multiCache, graph)
       }
 
-      const cluster = getClusterView(targetGraph, nodeId, parseIncludeEdges(req.query.includeEdges, targetGraph), {
+      const cluster = getClusterView(targetGraph, nodeId, req.query.includeCategories ? [...(targetGraph.edgeTypes ?? new Map(Object.entries(CORE_EDGE_TYPES))).values()].filter(def => !def.hidden && String(req.query.includeCategories).split(',').includes(def.category)).map(def => def.name) : parseIncludeEdges(req.query.includeEdges, targetGraph), {
         includeInboundReads: true,
       })
       const rawOverlayRefs = req.query.overlayRefs
@@ -819,20 +824,26 @@ export function createApp(
       }
       const includedNodes = expandExternalNodes(targetGraph, externalIds)
 
+      const existingIds = new Set([...clusterIds, ...includedNodes.map(n => n.id)])
+      const expansion = req.query.expand === 'types' ? expandTypeTree(targetGraph, existingIds) : undefined
+      const addedNodes = (expansion?.nodeIds ?? []).filter(id => !existingIds.has(id)).map(id => targetGraph.nodesById.get(id)!)
+      const existingEdges = new Set(cluster.edges.map(e => e.id))
+      const addedEdges = (expansion?.edges ?? []).filter(e => !existingEdges.has(e.id))
       const owner = getOwningRoot(targetGraph, cluster.root)
       res.json({
         root: summarizeNodeForNavigation(targetGraph, annotateNode(targetGraph, cluster.root)),
         ...(owner ? { owner: { id: owner.id, template: owner.template } } : {}),
         descendants: cluster.descendants.map(child => summarizeNodeForNavigation(targetGraph, annotateNode(targetGraph, child))),
-        includedNodes: includedNodes.map(node => {
+        includedNodes: [...includedNodes.map(node => {
           const summary = summarizeNodeForNavigation(targetGraph, annotateNode(targetGraph, node))
           const owningRoot = getOwningRoot(targetGraph, node, summary.parentId)
           return {
             ...summary,
             ...(owningRoot ? { rootId: owningRoot.id, rootTemplate: owningRoot.template } : {}),
           }
-        }),
-        edges: cluster.edges,
+        }), ...addedNodes.map(node => leanTypeNode(annotateNode(targetGraph, node), getOwningRoot(targetGraph, node)?.id))],
+        edges: [...cluster.edges, ...addedEdges.map(leanTypeEdge)],
+        ...(expansion ? { expansion: { truncated: expansion.truncated } } : {}),
         overlay,
       })
     } catch (err) {

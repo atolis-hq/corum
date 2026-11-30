@@ -41,11 +41,6 @@ const hostRegistry = window.CorumHost.registry;
 const { parseRoute, buildRoute } = window.CorumRouter;
 const { SearchModal } = window.CorumSearch;
 
-// uses-type is excluded here: it's the auto-generated type-reference edge
-// (schema/field-level), surfaced via SchemaCard node-ref links and the
-// includedSchemaNodes panel instead of the root-to-root Connections list.
-const PANEL_EDGE_TYPES = new Set(['triggers', 'produces', 'calls', 'implements', 'reads']);
-
 // A node page is about the selected node: scoping and edge classification live in host/node-scope.js.
 const { scopeClusterToNode, classifyEdges } = window.CorumHost.nodeScope;
 
@@ -938,7 +933,7 @@ function PluginPage({ route, templates, templatesByName, nodes, viewingRef, revi
   );
 }
 
-function NodePage({ nodeId, explorerView = false, templates, templatesByName, onNavigate, refreshToken, viewingRef, overlayRefs, compact = true }) {
+function NodePage({ edgeTypes, nodeId, explorerView = false, templates, templatesByName, onNavigate, refreshToken, viewingRef, overlayRefs, compact = true }) {
   const [cluster, setCluster] = useState(null);
   const [error, setError] = useState(null);
   // Depend on the requested refs, not array identity: host updates can create
@@ -953,11 +948,11 @@ function NodePage({ nodeId, explorerView = false, templates, templatesByName, on
     setCluster(null);
     setError(null);
     const refParam = viewingRef ? `&ref=${encodeURIComponent(viewingRef)}` : '';
-    fetch(`/api/cluster?nodeId=${encodeURIComponent(nodeId)}&includeEdges=maps-to,derived-from,reads,uses-type,triggers,produces,calls,implements${refParam}${overlayParam}`, { signal: controller.signal })
+    fetch(`/api/cluster?nodeId=${encodeURIComponent(nodeId)}&includeCategories=semantic,lineage&expand=types${refParam}${overlayParam}`, { signal: controller.signal })
       .then(response => response.ok ? response.json() : Promise.reject(response.status))
       .then(async data => {
         if (!data.owner) return data;
-        const response = await fetch(`/api/cluster?nodeId=${encodeURIComponent(data.owner.id)}&includeEdges=maps-to,derived-from,reads,uses-type,triggers,produces,calls,implements${refParam}${overlayParam}`, { signal: controller.signal });
+        const response = await fetch(`/api/cluster?nodeId=${encodeURIComponent(data.owner.id)}&includeCategories=semantic,lineage&expand=types${refParam}${overlayParam}`, { signal: controller.signal });
         if (!response.ok) throw response.status;
         return response.json();
       })
@@ -994,7 +989,12 @@ function NodePage({ nodeId, explorerView = false, templates, templatesByName, on
   const { view, ancestors, lookupNodes, container, siblingTypeIds } = scopeClusterToNode(cluster, nodeId);
   const { root, descendants, includedNodes, edges } = view;
   const clusterIds = new Set([root.id, ...descendants.map(d => d.id)]);
-  const { inbound: panelInbound, outbound: panelOutbound } = classifyEdges(edges, clusterIds, PANEL_EDGE_TYPES);
+  const role = name => matchKeysFor(name, templatesByName).find(key => ['field', 'value', 'type-container', 'enum-container', 'mapping'].includes(key));
+  const dataNode = node => node && ['type-container', 'enum-container'].includes(role(node.template));
+  const nodeById = new Map(lookupNodes.map(node => [node.id, node]));
+  const panelTypes = new Set(edgeTypes.filter(def => def.category === 'semantic' && !def.hidden).map(def => def.name));
+  const panelEdges = edges.filter(edge => !dataNode(nodeById.get(clusterIds.has(edge.from) ? edge.to : edge.from)));
+  const { inbound: panelInbound, outbound: panelOutbound } = classifyEdges(panelEdges, clusterIds, panelTypes);
   // Nodes used to resolve the far end of an edge or a type reference: the whole cluster, not just what is displayed.
   const allNodes = lookupNodes;
   const provenance = window.CorumHost.provenanceRows(root, cluster.root);
@@ -1010,12 +1010,11 @@ function NodePage({ nodeId, explorerView = false, templates, templatesByName, on
     ...Array.from(displayChildren.values()).reduce((all, group) => all.concat(group), []).map(child => child.id),
     ...includedNodes.map(n => n.id),
   ]);
-  const rootSpecializedTemplates = new Set(['Schema', 'EnumDefinition']);
-  const rootSpecializedNodes = rootSpecializedTemplates.has(root.template) ? [[root.template, [root]]] : [];
+  const rootSpecializedNodes = dataNode(root) ? [[root.template, [root]]] : [];
   const childDisplayEntries = [...displayChildren.entries()]
-    .filter(([templateName]) => templateName !== 'Field' && templateName !== 'EnumValue' && templateName !== 'Mapping');
+    .filter(([templateName]) => !['field', 'value', 'mapping'].includes(role(templateName)));
   // A field or enum value page shows its own row (type, links) inside its container's card, without the siblings.
-  const containerSection = container?.template === 'Schema' ? '.fields.' : '.values.';
+  const containerSection = role(container?.template) === 'type-container' ? '.fields.' : '.values.';
   const containerEntries = container
     ? [[container.template, [container]]]
     : [];
@@ -1029,8 +1028,8 @@ function NodePage({ nodeId, explorerView = false, templates, templatesByName, on
   // - All other templates (DomainEvent, Command, etc.): root metadata only for connectivity panel
   // This is computed server-side via expandExternalNodes, so no client-side filtering is needed.
   // On a scoped page, types owned by the same owner that the subtree links to are carried in too (siblingTypeIds).
-  const includedSchemaNodes = includedNodes.filter(n => n.template === 'Schema' && (!n.parentId || siblingTypeIds.has(n.id)));
-  const includedEnumNodes = includedNodes.filter(n => n.template === 'EnumDefinition' && (!n.parentId || siblingTypeIds.has(n.id)));
+  const includedSchemaNodes = includedNodes.filter(n => role(n.template) === 'type-container' && (!n.parentId || siblingTypeIds.has(n.id)));
+  const includedEnumNodes = includedNodes.filter(n => role(n.template) === 'enum-container' && (!n.parentId || siblingTypeIds.has(n.id)));
 
   // Owned items link to their own page; the breadcrumb leads back to the owner.
   const nodeHref = id => buildRoute({ pathname: '/node', params: { id }, branch: viewingRef });
@@ -1173,6 +1172,7 @@ function resolveTemplates(templates) {
 
 function App() {
   const [templates, setTemplates] = useState([]);
+  const [edgeTypes, setEdgeTypes] = useState([]);
   const [nodes, setNodes] = useState([]);
   const [kinds, setKinds] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -1242,10 +1242,11 @@ function App() {
       fetch(`/api/templates?includeCore=true${targetViewingRef ? `&ref=${encodeURIComponent(targetViewingRef)}` : ''}`).then(response => response.ok ? response.json() : Promise.reject(response.status)),
       fetch(`/api/nodes${refParam}`).then(response => response.ok ? response.json() : Promise.reject(response.status)),
       fetch(`/api/kinds${refParam}`).then(response => response.ok ? response.json() : Promise.reject(response.status)),
-      // Edge-type colours are optional styling data: a failure here must not block the graph from loading.
+      // Edge metadata supplies lineage flow, labels, connection categories and colours.
       fetch(`/api/edge-types${refParam}`).then(response => response.ok ? response.json() : []).catch(() => []),
     ])
       .then(([templateData, allTemplateData, nodeData, kindData, edgeTypeData]) => {
+        setEdgeTypes(edgeTypeData);
         setTemplates(resolveTemplates(templateData));
         setAllTemplates(allTemplateData);
         window.CorumHost.applyPackColours(resolveTemplates(allTemplateData), edgeTypeData);
@@ -1480,6 +1481,7 @@ function App() {
     page = (
       <CtxProvider ctx={explorerCtx}>
         <NodePage
+          edgeTypes={edgeTypes}
           key={activeNodeId}
           nodeId={activeNodeId}
           explorerView={route.params.get('view') === 'explorer'}
