@@ -13,8 +13,15 @@ corum:
   ownership:
     importedProperties:
       - description
+  provenance:
+    sources:
+      - ../test-repo
 properties:
   description: OrderAggregate
 operations:
   Place:
     description: Place
+    corum:
+      provenance:
+        sources:
+          - ../test-repo

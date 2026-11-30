@@ -36,11 +36,13 @@ export function diffNodes(
   for (const node of incoming) {
     const current = existing.get(node.id)
     if (!current) {
-      toAdd.push(node.derivation === 'determined' ? { ...node, corum: withOwnership(node) } : node)
+      toAdd.push(withSources(node.derivation === 'determined' ? { ...node, corum: withOwnership(node) } : node, node.sources))
       continue
     }
 
-    const merged: Node = {
+    // Same owner: an omitted list keeps the stored one. New owner: its list replaces, omitted clears.
+    const sameOwner = owningSource(current, existing) === node.extractedFrom
+    const merged: Node = withSources({
       ...current,
       properties: mergeProperties(current, node.properties, node.derivation),
       corum: mergeCorum(current.corum, withOwnership(node), node.derivation),
@@ -50,7 +52,7 @@ export function diffNodes(
       lastModifiedAt: node.lastModifiedAt,
       state: current.state,
       stability: current.stability,
-    }
+    }, node.sources ?? (sameOwner ? current.sources : undefined))
 
     if (!nodesEqual(current, merged)) {
       toUpdate.push(merged)
@@ -65,6 +67,24 @@ export function diffNodes(
   }
 
   return { toAdd, toUpdate, toRemove }
+}
+
+/** Importing spec of a node; owned children don't persist `extractedFrom`, so inherit from the nearest owner that has it. */
+function owningSource(node: Node, existing: Map<string, Node>): string | undefined {
+  const seen = new Set<string>()
+  let cursor: Node | undefined = node
+  while (cursor && !seen.has(cursor.id)) {
+    if (cursor.extractedFrom !== undefined) return cursor.extractedFrom
+    seen.add(cursor.id)
+    cursor = cursor.parentId !== undefined ? existing.get(cursor.parentId) : undefined
+  }
+  return undefined
+}
+
+/** Copy of the node with `sources` set; an empty or absent list leaves no key (matches a save/reload round-trip). */
+function withSources(node: Node, sources: string[] | undefined): Node {
+  const { sources: _previous, ...rest } = node
+  return sources !== undefined && sources.length > 0 ? { ...rest, sources } : rest
 }
 
 function importedKeys(properties: Record<string, unknown>): string[] {

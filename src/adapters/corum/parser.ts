@@ -18,7 +18,7 @@ export interface CorumInterchangeNodeEntry {
   'x-aka'?: string[]
   /** Extra source-native IDs (e.g. `clr:Orders.Contracts.Foo`) that ID maps can link to other sources. */
   ids?: string[]
-  provenance?: CorumInterchangeProvenance
+  provenance?: CorumInterchangeProvenance & { sources?: string[] }
 }
 
 export interface CorumInterchangeEdge {
@@ -83,6 +83,14 @@ export function parseSpec(specPath: string): ParseResult {
   }
 
   for (const [nodeId, entry] of Object.entries(doc.nodes)) {
+    const nodeSources = entry && typeof entry === 'object' ? entry.provenance?.sources : undefined
+    if (nodeSources !== undefined && (!Array.isArray(nodeSources) || !nodeSources.every(source => typeof source === 'string'))) {
+      diagnostics.push({
+        severity: 'error',
+        file: specPath,
+        message: `Node '${nodeId}' provenance.sources must be an array of strings`,
+      })
+    }
     if (entry && typeof entry === 'object' && entry.ids !== undefined
       && (!Array.isArray(entry.ids) || !entry.ids.every(id => typeof id === 'string' && id !== ''))) {
       diagnostics.push({

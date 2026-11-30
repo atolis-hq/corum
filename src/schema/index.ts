@@ -63,6 +63,8 @@ export interface Node {
   schemaVersion: string
   lastModifiedAt: string
   extractedFrom?: string
+  /** Ordered, opaque source-location IDs (e.g. `repo:src/A.cs#A.Do`); separate from import ownership (`extractedFrom`). */
+  sources?: string[]
   derivation?: 'determined' | 'inferred' | 'manual'
   derivedBy?: string
   corum?: NodeCorum

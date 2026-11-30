@@ -1061,6 +1061,14 @@ function NodePage({ nodeId, explorerView = false, templates, templatesByName, on
             <div className="row-detail">{value}</div>
           </div>
         ))}
+        {root.sources?.length > 0 && (
+          <div className="meta-cell">
+            <div className="label-xs">Sources</div>
+            {root.sources.map((source, i) => (
+              <div key={`${i}:${source}`} className="row-detail mono">{source}</div>
+            ))}
+          </div>
+        )}
       </div>
 
       {Object.keys(root.properties ?? {}).length > 0 && (

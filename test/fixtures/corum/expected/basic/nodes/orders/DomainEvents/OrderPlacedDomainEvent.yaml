@@ -13,6 +13,9 @@ corum:
   ownership:
     importedProperties:
       - payload
+  provenance:
+    sources:
+      - ../test-repo
 properties:
   payload: OrderPlacedDomainEvent
 schemas:

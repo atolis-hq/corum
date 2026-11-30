@@ -34,6 +34,18 @@ only with `include_provenance: true`. Legacy `provenance.extractedFrom` remains
 accepted as one source and retains its scalar output. When both forms appear,
 `sources` is the complete list and takes precedence.
 
+Nodes accept the same `provenance.sources` list (for example,
+`['orders-service:src/Domain/Order.cs#Order.Ship']` on a domain operation). It is
+stored on the node, separately from import ownership: `extractedFrom` stays the
+importing spec path, and removal detection is unchanged. Operations, fields and
+activities each keep their own list (persisted under `corum.provenance.sources`),
+and MCP node tools return it with `include_provenance: true`. The web node page
+shows it as plain text. Nodes expanded from `components.schemas` (schemas, fields
+and enum values) have no sources input. A legacy node `provenance.extractedFrom`
+counts as one source. On re-import a supplied list replaces the stored one, an
+omitted list keeps it, and `sources: []` clears it. If another import source
+takes a node over, the new source's list replaces the old one and omission clears it.
+
 Re-import replaces a supplied list only for edges owned by that import source.
 Omission preserves it; `sources: []` explicitly clears it. Edge identity and
 interchange version 1.0 are unchanged. Prefer stable file-and-symbol IDs over

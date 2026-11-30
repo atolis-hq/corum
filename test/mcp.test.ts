@@ -384,6 +384,19 @@ describe('MCP handlers', () => {
       }
     })
 
+    it('returns node sources only when provenance is requested', async () => {
+      const localGraph = await loadGraph({ graphPath: fixtureGraphDir })
+      localGraph.nodesById.get('orders.DomainModel.order')!.sources = ['repo:src/Order.cs#Order']
+      const handlers = createMcpHandlers(localGraph)
+      for (const include of [false, true]) {
+        const result = await handlers.list_nodes({ namespace: 'orders', include_provenance: include, format: 'json' })
+        const text = result.content[0].text
+        assert.equal(text.includes('repo:src/Order.cs#Order'), include)
+        const cluster = await handlers.get_cluster({ node_id: 'orders.DomainModel.order', include_provenance: include, format: 'json' })
+        assert.equal(cluster.content[0].text.includes('repo:src/Order.cs#Order'), include)
+      }
+    })
+
     it('includes cluster provenance when requested', async () => {
       const handlers = createMcpHandlers(graph)
       const result = await handlers.get_cluster({

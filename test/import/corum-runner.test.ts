@@ -106,6 +106,85 @@ describe('corum import — basic fixture', () => {
     }
   })
 
+  it('keeps node sources apart from ownership through import, save/reload and re-import', async () => {
+    const { graphDir, cleanup } = await setupGraphDir()
+    try {
+      const spec = path.join(graphDir, 'node-sources.corum.yaml')
+      const document = parseYaml(fs.readFileSync(path.join(specsDir, 'basic.corum.yaml'), 'utf8'))
+      const [nodeId] = Object.keys(document.nodes)
+      const entry = document.nodes[nodeId]
+      const sources = ['repo:src/A.cs#A.Do', ' opaque : # id ', 'repo:src/A.cs#A.Do']
+      entry.provenance = { sources, extractedFrom: 'legacy' }
+      const run = async () => {
+        fs.writeFileSync(spec, stringifyYaml(document))
+        const result = await runImport({ imports: [{ adapter: 'corum', spec }] }, makeRuntimeConfig(graphDir))
+        assert.ok(!result.diagnostics.some(d => d.severity === 'error'), JSON.stringify(result.diagnostics))
+        return (await loadGraph({ graphPath: graphDir })).nodesById.get(nodeId)!
+      }
+      const first = await run()
+      assert.deepEqual(first.sources, sources)
+      assert.ok(first.extractedFrom !== undefined && first.extractedFrom !== 'legacy', 'extractedFrom stays the importing spec path')
+      const reloaded = await loadGraph({ graphPath: graphDir })
+      await saveGraph(reloaded, { sourceGraphPath: graphDir, outputGraphPath: graphDir })
+      assert.deepEqual((await loadGraph({ graphPath: graphDir })).nodesById.get(nodeId)!.sources, sources)
+      assert.deepEqual((await run()).sources, sources)
+      entry.provenance = { sources: sources.slice(0, 2) }
+      assert.deepEqual((await run()).sources, sources.slice(0, 2))
+      delete entry.provenance
+      assert.deepEqual((await run()).sources, sources.slice(0, 2))
+      entry.provenance = { sources: [] }
+      assert.equal((await run()).sources, undefined)
+      entry.provenance = { extractedFrom: 'legacy-only' }
+      assert.deepEqual((await run()).sources, ['legacy-only'])
+      entry.provenance = { sources: [42] }
+      fs.writeFileSync(spec, stringifyYaml(document))
+      const invalid = await runImport({ imports: [{ adapter: 'corum', spec }] }, makeRuntimeConfig(graphDir))
+      assert.ok(invalid.diagnostics.some(d => d.severity === 'error' && d.message.includes('sources')))
+    } finally {
+      cleanup()
+    }
+  })
+
+  it('keeps owned-child node sources across reload and re-import, and replaces them on an owner change', async () => {
+    const { graphDir, cleanup } = await setupGraphDir()
+    try {
+      const childId = 'orders.DomainModel.OrderAggregate.operations.Place'
+      const document = parseYaml(fs.readFileSync(path.join(specsDir, 'basic.corum.yaml'), 'utf8'))
+      const entry = document.nodes[childId]
+      assert.ok(entry)
+      const specA = path.join(graphDir, 'child-a.corum.yaml')
+      const specB = path.join(graphDir, 'child-b.corum.yaml')
+      const run = async (spec: string) => {
+        fs.writeFileSync(spec, stringifyYaml(document))
+        const result = await runImport({ imports: [{ adapter: 'corum', spec }] }, makeRuntimeConfig(graphDir))
+        assert.ok(!result.diagnostics.some(d => d.severity === 'error'), JSON.stringify(result.diagnostics))
+        return (await loadGraph({ graphPath: graphDir })).nodesById.get(childId)!
+      }
+      const sources = ['repo:src/A.cs#A.Do', 'repo:src/A.cs#A.Do', 'repo:src/B.cs#B']
+      entry.provenance = { sources }
+      assert.deepEqual((await run(specA)).sources, sources)
+      const reloaded = await loadGraph({ graphPath: graphDir })
+      await saveGraph(reloaded, { sourceGraphPath: graphDir, outputGraphPath: graphDir })
+      assert.deepEqual((await loadGraph({ graphPath: graphDir })).nodesById.get(childId)!.sources, sources)
+      assert.deepEqual((await run(specA)).sources, sources)
+      entry.provenance = { sources: ['repo:src/C.cs#C'] }
+      assert.deepEqual((await run(specA)).sources, ['repo:src/C.cs#C'])
+      delete entry.provenance
+      assert.deepEqual((await run(specA)).sources, ['repo:src/C.cs#C'])
+      entry.provenance = { sources: [] }
+      assert.equal((await run(specA)).sources, undefined)
+      // Owner change: a different import source takes the node over.
+      entry.provenance = { sources: ['repo:src/D.cs#D'] }
+      assert.deepEqual((await run(specA)).sources, ['repo:src/D.cs#D'])
+      delete entry.provenance
+      assert.deepEqual((await run(specB)).sources, undefined)
+      entry.provenance = { sources: ['repo:src/E.cs#E'] }
+      assert.deepEqual((await run(specB)).sources, ['repo:src/E.cs#E'])
+    } finally {
+      cleanup()
+    }
+  })
+
   it('persists edge notes and extraction sources through import and another save/load', async () => {
     const { graphDir, cleanup } = await setupGraphDir()
     try {

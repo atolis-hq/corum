@@ -113,7 +113,17 @@ properties:
           items:
             type: string
         provenance:
-          $ref: '#/$defs/provenance'
+          allOf:
+            - $ref: '#/$defs/provenance'
+          properties:
+            sources:
+              type: array
+              description: |
+                Complete ordered opaque source IDs (for example
+                'orders-service:src/Domain/Order.cs#Order.Ship'); takes precedence over
+                extractedFrom. Kept on the node separately from import ownership.
+              items:
+                type: string
 
   components:
     type: object
