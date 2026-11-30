@@ -112,6 +112,7 @@ function summarizeNode(node: Graph['nodesById'] extends Map<string, infer T> ? T
 
 function withProvenance(node: Graph['nodesById'] extends Map<string, infer T> ? T : never): Record<string, unknown> {
   return {
+    ...(node.sources !== undefined ? { sources: node.sources } : {}),
     ...(node.extractedFrom !== undefined ? { extractedFrom: node.extractedFrom } : {}),
     ...(node.lastModifiedAt !== undefined ? { lastModifiedAt: node.lastModifiedAt } : {}),
     ...(node.derivation !== undefined ? { derivation: node.derivation } : {}),
@@ -185,6 +186,7 @@ function mapLineageNode(
     properties: (node.properties ?? {}) as Record<string, unknown>,
     ...(includeProvenance
       ? {
+        ...(node.sources !== undefined ? { sources: node.sources } : {}),
         ...(node.extractedFrom !== undefined ? { extractedFrom: node.extractedFrom } : {}),
         ...(node.lastModifiedAt !== undefined ? { lastModifiedAt: node.lastModifiedAt } : {}),
         ...(node.derivation !== undefined ? { derivation: node.derivation } : {}),

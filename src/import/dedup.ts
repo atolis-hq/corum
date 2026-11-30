@@ -234,7 +234,15 @@ export function deduplicateResults(
         r.nodes = r.nodes.flatMap(node => {
           const c = carried.get(node.id)
           if (c) return [{ ...node, id: c.newId, parentId: c.parentId }]
-          return endpointRedirects.has(node.id) ? [] : [node]
+          if (!endpointRedirects.has(node.id)) return [node]
+          // Merged-away node: its source locations join the survivor's (primary first, new entries after).
+          const survivor = primaryNodes.get(endpointRedirects.get(node.id) ?? '')
+          if (survivor && node.sources !== undefined && node.sources.length > 0) {
+            const merged = [...(survivor.sources ?? [])]
+            for (const source of node.sources) if (!merged.includes(source)) merged.push(source)
+            survivor.sources = merged
+          }
+          return []
         })
       }
     }

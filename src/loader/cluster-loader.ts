@@ -79,6 +79,7 @@ export function loadClusters(
       ...(typeof meta.extractedFrom === 'string' && { extractedFrom: meta.extractedFrom }),
       ...(typeof meta.derivation === 'string' && { derivation: meta.derivation as Node['derivation'] }),
       ...(typeof meta.derivedBy === 'string' && { derivedBy: meta.derivedBy }),
+      ...extractSources(record.corum),
       ...(extractCorum(record.corum, record.properties) !== undefined && { corum: extractCorum(record.corum, record.properties) }),
       properties: isRecord(record.properties) ? stripLegacyBookkeeping(record.properties) : {},
     }
@@ -186,6 +187,7 @@ export function materialiseChildren(
         stability: asStability(value.stability, parent.stability, diagnostics, filePath, childId),
         schemaVersion: parent.schemaVersion,
         lastModifiedAt: parent.lastModifiedAt,
+        ...extractSources(value.corum),
         ...(extractCorum(value.corum, value) !== undefined && { corum: extractCorum(value.corum, value) }),
         properties: stripOwnedSections(value, childTemplateName, templates),
       }
@@ -261,6 +263,14 @@ function extractCorum(corumValue: unknown, propertySource?: unknown): Node['coru
     }
   }
   return corum.identity !== undefined || corum.ownership !== undefined ? corum : undefined
+}
+
+/** Node source locations persist under `corum.provenance.sources` (no reserved property key). */
+function extractSources(corumValue: unknown): { sources?: string[] } {
+  if (!isRecord(corumValue) || !isRecord(corumValue.provenance)) return {}
+  const sources = corumValue.provenance.sources
+  if (!Array.isArray(sources) || !sources.every(source => typeof source === 'string')) return {}
+  return { sources: sources as string[] }
 }
 
 function extractPreviousIds(corumValue: unknown): string[] | undefined {

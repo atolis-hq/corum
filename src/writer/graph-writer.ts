@@ -120,9 +120,8 @@ function toClusterDocument(graph: Graph, root: Node): Record<string, unknown> {
     metadata,
   }
 
-  if (root.corum !== undefined) {
-    doc.corum = root.corum
-  }
+  const rootCorum = corumDocument(root)
+  if (rootCorum !== undefined) doc.corum = rootCorum
 
   if (Object.keys(root.properties).length > 0) {
     doc.properties = orderNodeProperties(graph, root)
@@ -152,12 +151,20 @@ function appendOwnedSections(
       const childDoc: Record<string, unknown> = { ...orderNodeProperties(graph, child) }
       if (child.state !== parent.state) childDoc.state = child.state
       if (child.stability !== parent.stability) childDoc.stability = child.stability
-      if (child.corum !== undefined) childDoc.corum = child.corum
+      const childCorum = corumDocument(child)
+      if (childCorum !== undefined) childDoc.corum = childCorum
       appendOwnedSections(graph, child, childDoc, asRecord(sourceSection?.[localName]))
       section[localName] = childDoc
     }
     target[sectionName] = section
   }
+}
+
+/** Persisted `corum` block: node.corum plus `provenance.sources` when the node has any. */
+function corumDocument(node: Node): Record<string, unknown> | undefined {
+  const hasSources = node.sources !== undefined && node.sources.length > 0
+  if (!hasSources && node.corum === undefined) return undefined
+  return { ...(node.corum ?? {}), ...(hasSources ? { provenance: { sources: node.sources } } : {}) }
 }
 
 function getDirectOwnedChildren(

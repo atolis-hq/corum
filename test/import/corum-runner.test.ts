@@ -106,6 +106,45 @@ describe('corum import — basic fixture', () => {
     }
   })
 
+  it('keeps node sources apart from ownership through import, save/reload and re-import', async () => {
+    const { graphDir, cleanup } = await setupGraphDir()
+    try {
+      const spec = path.join(graphDir, 'node-sources.corum.yaml')
+      const document = parseYaml(fs.readFileSync(path.join(specsDir, 'basic.corum.yaml'), 'utf8'))
+      const [nodeId] = Object.keys(document.nodes)
+      const entry = document.nodes[nodeId]
+      const sources = ['repo:src/A.cs#A.Do', ' opaque : # id ', 'repo:src/A.cs#A.Do']
+      entry.provenance = { sources, extractedFrom: 'legacy' }
+      const run = async () => {
+        fs.writeFileSync(spec, stringifyYaml(document))
+        const result = await runImport({ imports: [{ adapter: 'corum', spec }] }, makeRuntimeConfig(graphDir))
+        assert.ok(!result.diagnostics.some(d => d.severity === 'error'), JSON.stringify(result.diagnostics))
+        return (await loadGraph({ graphPath: graphDir })).nodesById.get(nodeId)!
+      }
+      const first = await run()
+      assert.deepEqual(first.sources, sources)
+      assert.ok(first.extractedFrom !== undefined && first.extractedFrom !== 'legacy', 'extractedFrom stays the importing spec path')
+      const reloaded = await loadGraph({ graphPath: graphDir })
+      await saveGraph(reloaded, { sourceGraphPath: graphDir, outputGraphPath: graphDir })
+      assert.deepEqual((await loadGraph({ graphPath: graphDir })).nodesById.get(nodeId)!.sources, sources)
+      assert.deepEqual((await run()).sources, sources)
+      entry.provenance = { sources: sources.slice(0, 2) }
+      assert.deepEqual((await run()).sources, sources.slice(0, 2))
+      delete entry.provenance
+      assert.deepEqual((await run()).sources, sources.slice(0, 2))
+      entry.provenance = { sources: [] }
+      assert.equal((await run()).sources, undefined)
+      entry.provenance = { extractedFrom: 'legacy-only' }
+      assert.deepEqual((await run()).sources, ['legacy-only'])
+      entry.provenance = { sources: [42] }
+      fs.writeFileSync(spec, stringifyYaml(document))
+      const invalid = await runImport({ imports: [{ adapter: 'corum', spec }] }, makeRuntimeConfig(graphDir))
+      assert.ok(invalid.diagnostics.some(d => d.severity === 'error' && d.message.includes('sources')))
+    } finally {
+      cleanup()
+    }
+  })
+
   it('persists edge notes and extraction sources through import and another save/load', async () => {
     const { graphDir, cleanup } = await setupGraphDir()
     try {

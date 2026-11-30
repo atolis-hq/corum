@@ -786,10 +786,11 @@ function makeNode(
   component: string,
   specPath: string,
   id: string,
-  provenance: CorumInterchangeProvenance | undefined,
+  provenance: (CorumInterchangeProvenance & { sources?: string[] }) | undefined,
   properties: Record<string, unknown>,
   parentId?: string,
 ): Node {
+  const sources = provenance?.sources ?? (provenance?.extractedFrom !== undefined ? [provenance.extractedFrom] : undefined)
   return {
     id,
     ...(parentId !== undefined && { parentId }),
@@ -800,6 +801,7 @@ function makeNode(
     schemaVersion: '1',
     lastModifiedAt: new Date().toISOString().split('T')[0],
     extractedFrom: specPath,
+    ...(Array.isArray(sources) && { sources }),
     derivation: provenance?.derivation === 'inferred' ? 'inferred' : 'determined',
     derivedBy: provenance?.derivedBy ?? 'adapter:corum',
     properties,
