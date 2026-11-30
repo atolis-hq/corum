@@ -44,68 +44,8 @@ const { SearchModal } = window.CorumSearch;
 // includedSchemaNodes panel instead of the root-to-root Connections list.
 const PANEL_EDGE_TYPES = new Set(['triggers', 'produces', 'calls', 'implements', 'reads']);
 
-function classifyEdges(edges, clusterIds) {
-  const inbound = [];
-  const outbound = [];
-  for (const edge of edges) {
-    if (!PANEL_EDGE_TYPES.has(edge.type)) continue;
-    if (clusterIds.has(edge.from) && !clusterIds.has(edge.to)) {
-      outbound.push(edge);
-    } else if (!clusterIds.has(edge.from) && clusterIds.has(edge.to)) {
-      inbound.push(edge);
-    }
-  }
-  return { inbound, outbound };
-}
-
-// A node page is about the selected node. For a non-root node the scope is the
-// selected node plus its descendants; for a root node it is the whole cluster.
-// Returns the cluster re-rooted on the selected node, with edges and included
-// nodes restricted to what touches that scope, plus the ancestor chain.
-function scopeClusterToNode(cluster, nodeId) {
-  if (!cluster || cluster.root.id === nodeId) return { view: cluster, ancestors: [] };
-  const byId = new Map([cluster.root, ...cluster.descendants].map(node => [node.id, node]));
-  const selected = byId.get(nodeId);
-  if (!selected) return { view: cluster, ancestors: [] };
-  const childrenOf = new Map();
-  for (const node of cluster.descendants) {
-    if (!childrenOf.has(node.parentId)) childrenOf.set(node.parentId, []);
-    childrenOf.get(node.parentId).push(node);
-  }
-  const subtree = [];
-  const queue = [...(childrenOf.get(selected.id) ?? [])];
-  while (queue.length > 0) {
-    const next = queue.shift();
-    subtree.push(next);
-    queue.push(...(childrenOf.get(next.id) ?? []));
-  }
-  const scopeIds = new Set([selected.id, ...subtree.map(node => node.id)]);
-  const edges = cluster.edges.filter(edge => scopeIds.has(edge.from) || scopeIds.has(edge.to));
-  const touched = new Set();
-  for (const edge of edges) {
-    touched.add(edge.from);
-    touched.add(edge.to);
-  }
-  const includedById = new Map(cluster.includedNodes.map(node => [node.id, node]));
-  const reaches = (node, seen = new Set()) => {
-    if (!node || seen.has(node.id)) return false;
-    seen.add(node.id);
-    return touched.has(node.id) || reaches(includedById.get(node.parentId), seen);
-  };
-  const includedNodes = cluster.includedNodes.filter(node => !scopeIds.has(node.id) && reaches(node));
-  const ancestors = [];
-  const seen = new Set();
-  let current = byId.get(selected.parentId);
-  while (current && !seen.has(current.id)) {
-    seen.add(current.id);
-    ancestors.unshift(current);
-    current = byId.get(current.parentId);
-  }
-  return {
-    view: { ...cluster, root: selected, descendants: subtree, edges, includedNodes },
-    ancestors,
-  };
-}
+// A node page is about the selected node: scoping and edge classification live in host/node-scope.js.
+const { scopeClusterToNode, classifyEdges } = window.CorumHost.nodeScope;
 
 function displayName(id) {
   const parts = id.split('.');
@@ -1023,10 +963,12 @@ function NodePage({ nodeId, explorerView = false, templates, templatesByName, on
   if (error) return <ErrorPanel message={`Error loading node: ${error}`} />;
   if (!cluster || target.kind === 'page') return <LoadingPanel message="Loading..." />;
 
-  const { view, ancestors } = scopeClusterToNode(cluster, nodeId);
+  const { view, ancestors, lookupNodes, container, siblingTypeIds } = scopeClusterToNode(cluster, nodeId);
   const { root, descendants, includedNodes, edges } = view;
   const clusterIds = new Set([root.id, ...descendants.map(d => d.id)]);
-  const { inbound: panelInbound, outbound: panelOutbound } = classifyEdges(edges, clusterIds);
+  const { inbound: panelInbound, outbound: panelOutbound } = classifyEdges(edges, clusterIds, PANEL_EDGE_TYPES);
+  // Nodes used to resolve the far end of an edge or a type reference: the whole cluster, not just what is displayed.
+  const allNodes = lookupNodes;
   const template = templates.find(item => item.name === root.template);
 
   const displayChildren = new Map();
@@ -1043,13 +985,26 @@ function NodePage({ nodeId, explorerView = false, templates, templatesByName, on
   const rootSpecializedNodes = rootSpecializedTemplates.has(root.template) ? [[root.template, [root]]] : [];
   const childDisplayEntries = [...displayChildren.entries()]
     .filter(([templateName]) => templateName !== 'Field' && templateName !== 'EnumValue' && templateName !== 'Mapping');
-  const displayEntries = [...rootSpecializedNodes, ...childDisplayEntries];
+  // A field or enum value page shows its own row (type, links) inside its container's card, without the siblings.
+  const containerSection = container?.template === 'Schema' ? '.fields.' : '.values.';
+  const containerEntries = container
+    ? [[container.template, [container]]]
+    : [];
+  const containerNodes = container
+    ? allNodes.filter(n => !n.id.startsWith(container.id + containerSection)
+      || n.id === root.id || n.id.startsWith(root.id + '.'))
+    : allNodes;
+  const displayEntries = [...containerEntries, ...rootSpecializedNodes, ...childDisplayEntries];
   // includedNodes now contains only directly-connected external nodes:
   // - Schema / EnumDefinition: with structural children (fields/values) and referenced types
   // - All other templates (DomainEvent, Command, etc.): root metadata only for connectivity panel
   // This is computed server-side via expandExternalNodes, so no client-side filtering is needed.
-  const includedSchemaNodes = includedNodes.filter(n => n.template === 'Schema' && !n.parentId);
-  const includedEnumNodes = includedNodes.filter(n => n.template === 'EnumDefinition' && !n.parentId);
+  // On a scoped page, types owned by the same owner that the subtree links to are carried in too (siblingTypeIds).
+  const includedSchemaNodes = includedNodes.filter(n => n.template === 'Schema' && (!n.parentId || siblingTypeIds.has(n.id)));
+  const includedEnumNodes = includedNodes.filter(n => n.template === 'EnumDefinition' && (!n.parentId || siblingTypeIds.has(n.id)));
+
+  // Owned items link to their own page; the breadcrumb leads back to the owner.
+  const nodeHref = id => buildRoute({ pathname: '/node', params: { id }, branch: viewingRef });
 
   function handlePropertyNavigate(targetNodeId) {
     if (displayedNodeIds.has(targetNodeId)) {
@@ -1088,7 +1043,7 @@ function NodePage({ nodeId, explorerView = false, templates, templatesByName, on
       <EdgePanel
         inbound={panelInbound}
         outbound={panelOutbound}
-        allNodes={[root, ...descendants, ...includedNodes]}
+        allNodes={allNodes}
         templates={templates}
         onNavigate={onNavigate}
       />
@@ -1126,7 +1081,8 @@ function NodePage({ nodeId, explorerView = false, templates, templatesByName, on
             key={templateName}
             title={templateName}
             nodes={groupNodes}
-            allNodes={[root, ...descendants, ...includedNodes]}
+            allNodes={container && templateName === container.template ? containerNodes : allNodes}
+            nodeHref={nodeHref}
             edges={edges}
             anchorIdForNode={anchorIdForNode}
             overlayFields={cluster.overlay ? cluster.overlay.fields : null}
@@ -1139,7 +1095,7 @@ function NodePage({ nodeId, explorerView = false, templates, templatesByName, on
           key="__shared-schemas__"
           title="Schema"
           nodes={includedSchemaNodes}
-          allNodes={[root, ...descendants, ...includedNodes]}
+          allNodes={allNodes}
           edges={edges}
           anchorIdForNode={anchorIdForNode}
           isShared={true}
@@ -1151,7 +1107,7 @@ function NodePage({ nodeId, explorerView = false, templates, templatesByName, on
           key="__shared-enums__"
           title="EnumDefinition"
           nodes={includedEnumNodes}
-          allNodes={[root, ...descendants, ...includedNodes]}
+          allNodes={allNodes}
           edges={edges}
           anchorIdForNode={anchorIdForNode}
           isShared={true}

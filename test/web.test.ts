@@ -1698,10 +1698,10 @@ describe('web server', () => {
     })
 
     it('app: cluster data destructures descendants and includedNodes', () => {
-      assert.match(app, /const \{ view, ancestors \} = scopeClusterToNode\(cluster, nodeId\);/)
+      assert.match(app, /= scopeClusterToNode\(cluster, nodeId\);/)
       assert.match(app, /const \{ root, descendants, includedNodes, edges \} = view;/)
-      // Non-root pages are scoped to the selected node's subtree and no longer scroll to an anchor.
-      assert.match(app, /function scopeClusterToNode\(cluster, nodeId\)/)
+      // Non-root pages are scoped to the selected node's subtree (host/node-scope.js) and no longer scroll to an anchor.
+      assert.match(app, /const \{ scopeClusterToNode, classifyEdges \} = window\.CorumHost\.nodeScope;/)
       assert.match(app, /data-testid="node-breadcrumb"/)
       assert.doesNotMatch(app, /anchor\.scrollIntoView\(\{ block: 'start' \}\)/)
       assert.match(app, /for \(const child of descendants\) \{/)
@@ -1719,8 +1719,9 @@ describe('web server', () => {
       assert.match(app, /fetch\(`\/api\/cluster\?nodeId=\$\{encodeURIComponent\(nodeId\)\}&includeEdges=maps-to,reads,uses-type,triggers,produces,calls,implements\$\{refParam\}\$\{overlayParam\}`, \{ signal: controller.signal \}\)/)
     })
 
-    it('app: SchemaCard receives allNodes including includedNodes', () => {
-      assert.match(app, /allNodes=\{\[root, \.\.\.descendants, \.\.\.includedNodes\]\}/)
+    it('app: SchemaCard receives the whole cluster plus included nodes as allNodes', () => {
+      assert.match(app, /const allNodes = lookupNodes;/)
+      assert.match(app, /allNodes=\{allNodes\}/)
     })
 
     it('primitives: nested child schemas render overlay ghost rows in the recursive schema view', () => {
@@ -1744,7 +1745,7 @@ describe('web server', () => {
     it('app: rootSpecializedTemplates handles Schema and EnumDefinition nodes', () => {
       assert.match(app, /const rootSpecializedTemplates = new Set\(\['Schema', 'EnumDefinition'\]\);/)
       assert.match(app, /const rootSpecializedNodes = rootSpecializedTemplates\.has\(root\.template\) \? \[\[root\.template, \[root\]\]\] : \[\];/)
-      assert.match(app, /const displayEntries = \[\.\.\.rootSpecializedNodes, .*childDisplayEntries/)
+      assert.match(app, /const displayEntries = \[\.\.\.containerEntries, \.\.\.rootSpecializedNodes, .*childDisplayEntries/)
     })
 
     it('app: anchorIdForNode enables scroll-to navigation within the page', () => {

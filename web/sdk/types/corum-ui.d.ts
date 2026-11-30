@@ -147,6 +147,8 @@ declare module 'corum:ui' {
     overlayRefs?: string[]
     isShared?: (node: any) => boolean
     compact?: boolean
+    /** When set, each owned item's name links to `nodeHref(node.id)` (the item's own page). */
+    nodeHref?: (nodeId: string) => string
   }>
 
   /** Routing and registry plumbing used by the host shell; prefer the equivalent `ctx` members. */
