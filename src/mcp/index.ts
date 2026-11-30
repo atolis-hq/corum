@@ -12,6 +12,8 @@ import {
   getGraphRollup,
   type GraphRollupOptions,
   getLineage,
+  findPaths,
+  parsePathEndpoint,
   getLinkedFields,
   getKindRegistry,
   getNamespaces,
@@ -204,6 +206,7 @@ export function createMcpHandlers(graph: Graph, source?: GraphSource, cache?: Mu
   get_cluster: ToolHandler
   get_graph: ToolHandler
   get_graph_metadata: ToolHandler
+  find_paths: ToolHandler
   get_lineage: ToolHandler
   get_linked_fields: ToolHandler
   get_coupling_summary: ToolHandler
@@ -532,6 +535,24 @@ export function createMcpHandlers(graph: Graph, source?: GraphSource, cache?: Mu
       } catch (err) {
         return errorResult(err)
       }
+    },
+
+    find_paths(args) {
+      const run = (targetGraph: Graph): ToolResult => formatResult(findPaths(targetGraph, {
+        from: parsePathEndpoint(args.from, args.from_namespace),
+        to: parsePathEndpoint(args.to, args.to_namespace),
+        direction: args.direction as 'directed' | 'undirected' | undefined,
+        maxDepth: args.max_depth as number | undefined,
+        maxPaths: args.max_paths as number | undefined,
+        edgeTypes: parseEdgeTypes(args.edge_types, targetGraph),
+        nodeTypes: toStringArray(args.node_types),
+        excludeNodeTypes: toStringArray(args.exclude_node_types),
+        namespaces: toStringArray(args.namespaces),
+        excludeNamespaces: toStringArray(args.exclude_namespaces),
+        lean: args.lean !== false,
+      }), args.format, getCompactKeys(args))
+      if (hasBranch(args) && source) return withBranchGraph(source, String(args.branch), branch => run(branch.graph), cache)
+      try { return run(readGraph()) } catch (err) { return errorResult(err) }
     },
 
     get_lineage(args) {
@@ -1112,6 +1133,28 @@ export function getMcpToolDefinitions(): ToolDefinition[] {
       },
     },
     {
+      name: 'find_paths',
+      description: 'Find bounded shortest simple causal chains between known nodes or exact namespaces. Lean by default; filters apply to every node. reversed means against authored edge orientation.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          from: { type: 'string' }, to: { type: 'string' },
+          from_namespace: { type: 'string' }, to_namespace: { type: 'string' },
+          direction: { type: 'string', enum: ['directed', 'undirected'] },
+          max_depth: { type: 'integer', minimum: 0, description: 'Default 6; capped at 15.' },
+          max_paths: { type: 'integer', minimum: 1, description: 'Default 5; capped at 20.' },
+          edge_types: { type: 'array', items: { type: 'string' } },
+          node_types: { type: 'array', items: { type: 'string' } },
+          exclude_node_types: { type: 'array', items: { type: 'string' } },
+          namespaces: { type: 'array', items: { type: 'string' } },
+          exclude_namespaces: { type: 'array', items: { type: 'string' } },
+          lean: { type: 'boolean', description: 'Default true; false returns full nodes.' },
+          branch: BRANCH_READ_PARAM,
+          ...IO_PARAMS,
+        },
+      },
+    },
+    {
       name: 'get_lineage',
       description: 'BFS traversal from origin node(s); returns reachable nodes annotated with depth and the edge/node they arrived via. Batch multiple node_ids in one call — results merge and dedupe. Lean by default; scope with direction, depth, and edge_types. Field-level lineage: pass a field node ID, or a root with edge_types ["maps-to"] (add "derived-from" too to follow computations; derived-from alone from a root does not seed its fields), to follow field edges across roots (raise depth to follow the thread). maps-to is a copy; derived-from is a computation and is followed against its authored direction (downstream reaches fields computed from the origin). Use ["maps-to"] for copies only.',
       inputSchema: {
@@ -1534,6 +1577,8 @@ export async function startMcpServer(options: McpServerOptions = {}): Promise<vo
         return await handlers.get_graph(args)
       case 'get_graph_metadata':
         return await handlers.get_graph_metadata(args)
+      case 'find_paths':
+        return await handlers.find_paths(args)
       case 'get_lineage':
         return await handlers.get_lineage(args)
       case 'get_linked_fields':

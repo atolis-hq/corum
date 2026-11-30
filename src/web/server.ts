@@ -17,6 +17,8 @@ import {
   getKindLabel,
   getKindRegistry,
   getLineage,
+  findPaths,
+  parsePathEndpoint,
   getNamespaces,
   extractSubgraph,
   listNodes,
@@ -709,6 +711,28 @@ export function createApp(
     } catch (err) {
       res.status(500).json({ error: String(err) })
     }
+  })
+
+  app.get('/api/paths', async (req, res) => {
+    try {
+      const targetGraph = typeof req.query.ref === 'string' && multiCache
+        ? await getGraphForRef(req.query.ref, multiCache, graph) : graph
+      const list = (name: string): string[] | undefined => req.query[name] === undefined ? undefined : parseQueryStringList(req.query[name])
+      const number = (name: string): number | undefined => {
+        if (req.query[name] === undefined) return undefined
+        if (typeof req.query[name] !== 'string' || !String(req.query[name]).trim()) throw new QueryError(`Invalid ${name}`)
+        return Number(req.query[name])
+      }
+      res.json(findPaths(targetGraph, {
+        from: parsePathEndpoint(req.query.from, req.query.from_namespace),
+        to: parsePathEndpoint(req.query.to, req.query.to_namespace),
+        direction: req.query.direction as 'directed' | 'undirected' | undefined,
+        maxDepth: number('max_depth'), maxPaths: number('max_paths'),
+        edgeTypes: list('edge_types'), nodeTypes: list('node_types'),
+        excludeNodeTypes: list('exclude_node_types'), namespaces: list('namespaces'),
+        excludeNamespaces: list('exclude_namespaces'), lean: req.query.lean !== 'false',
+      }))
+    } catch (err) { res.status(err instanceof QueryError ? 400 : 500).json({ error: String(err) }) }
   })
 
   app.get('/api/lineage', async (req, res) => {

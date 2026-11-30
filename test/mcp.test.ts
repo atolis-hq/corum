@@ -1032,6 +1032,13 @@ describe('MCP write tools', () => {
 
       // Reads reflect the working session mid-session — with and without a branch arg.
       for (const branch of [undefined, 'feat/edit']) {
+        const paths = await handlers.find_paths({
+          from: 'orders.Schema.customer.fields.phone', to: 'orders.Schema.customer.fields.phone',
+          branch, max_depth: 0, format: 'json',
+        })
+        assert.equal(paths.isError, undefined, paths.content[0].text)
+        assert.equal(JSON.parse(paths.content[0].text).paths[0].length, 0)
+        assert.equal(JSON.parse(paths.content[0].text).nodes[0].id, 'orders.Schema.customer.fields.phone')
         const rollup = await handlers.get_coupling_summary({ branch, format: 'json' })
         assert.equal(rollup.isError, undefined, rollup.content[0].text)
         const count = JSON.parse(rollup.content[0].text).groups.reduce((n: number, g: { nodeCount: number }) => n + g.nodeCount, 0)

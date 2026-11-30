@@ -36,10 +36,23 @@ read/write workflow, output formats and graph-completeness caveats.
 | `list_templates` / `get_template` | Template summaries and full detail |
 | `get_cluster` | A node's structure. Schemas and enums are collapsed into compact blocks by default; pass `collapse_schemas: false` for node-per-field output |
 | `get_graph` | The semantic graph as `{ nodes, edges }`, excluding structural templates and edges by default |
+| `find_paths` | Find bounded shortest chains between known nodes or namespaces |
 | `get_lineage` | Traverse lineage from one or more start nodes |
 | `get_linked_fields` | `maps-to` edges touching fields owned by a root node; optional `field` (name or full ID) limits to one field |
 | `list_branches` | Branches and their load status |
 | `diff_branch` | Diff a branch against the default branch |
+
+### `find_paths`
+
+Use this when both endpoints are known. Supply exactly one of `from` / `from_namespace` and one of `to` / `to_namespace`. Namespace selectors match exact namespaces. Results contain shortest simple paths (no repeated nodes), ordered deterministically by hop count and edge/node IDs, and only participating nodes.
+
+- `direction`: `directed` (default) follows causal flow; `undirected` permits either orientation. Field-to-field `derived-from` runs from input to computed field. A step's `reversed: true` always means against the authored edge orientation.
+- `max_depth`: default 6, capped at 15; zero returns only endpoint overlaps. `max_paths`: default 5, capped at 20. Bounds must be integers; path count must be positive.
+- `edge_types` narrows visible, live edges. `node_types`, `exclude_node_types`, `namespaces`, and `exclude_namespaces` filter every node, including endpoints. Field nodes are eligible when explicitly targeted or field lineage edges are selected.
+- `lean` defaults to true: nodes contain `id`, `template`, `namespace`, `state`, and `stability`. Set false for full details.
+- `branch` and `format` use the usual MCP conventions. Unbranched queries reflect an active working session.
+
+HTTP exposes the same query at `GET /api/paths`, using comma-separated filter lists, `ref` in place of `branch`, and JSON output. Unknown node IDs, unknown edge types, ambiguous selectors, and invalid bounds produce HTTP 400 or an MCP tool error. Missing namespaces or disconnected endpoints return empty paths and nodes. Retired node IDs resolve through rename aliases.
 
 ### `get_lineage`
 

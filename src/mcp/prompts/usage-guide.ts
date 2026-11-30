@@ -42,7 +42,7 @@ The graph reflects modeled relationships, not guaranteed-complete truth. Missing
 
 1. Call get_graph_metadata first — learn which templates and edge types actually exist. Only traverse edge types listed in edge_types_in_use.
 2. search_nodes with domain terms to find starting nodes. Avoid list_nodes for discovery — it returns full inventories rather than ranked matches.
-3. get_lineage with node_ids batched together in one call. direction "downstream" for what a node leads to, "upstream" for what leads into it, "both" for full flow. Bound with the smallest depth that answers the question; narrow with edge_types / node_types before increasing depth.
+3. When both endpoints are known, use find_paths with from/to node IDs or from_namespace/to_namespace. It returns shortest simple chains with lean nodes by default. Bound with max_depth (default 6, cap 15) and max_paths (default 5, cap 20). Use direction "undirected" for connections regardless of arrow orientation. For untargeted exploration, use get_lineage with node_ids batched together in one call. direction "downstream" for what a node leads to, "upstream" for what leads into it, "both" for full flow. Bound with the smallest depth that answers the question; narrow with edge_types / node_types before increasing depth.
 4. get_cluster only when you need one node's structural detail, not for traversal.
 5. Add include_provenance: true only to bridge a finding back to source code.
 
