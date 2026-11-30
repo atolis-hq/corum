@@ -38,11 +38,13 @@ export function buildExistingSchemaIndex(graph: Graph): Map<string, Set<string>>
  * ADR-009b rule 4: detect inline→standalone promotions produced by this run —
  * a newly created standalone schema (`{C}.Schema.{N}`) that did not exist before
  * this run, matched against any prior inline copy (`{rootId}.schemas.{N}`) under
- * the same component.
+ * the same component, owned by a source being imported and absent from this run.
  */
 export function detectSchemaPromotions(
   priorNodes: ReadonlyMap<string, Node>,
   newlyCreatedSchemaIds: Set<string>,
+  importingSources: ReadonlyMap<string, string>,
+  emittedIds: ReadonlySet<string>,
 ): SchemaPromotion[] {
   const promotions: SchemaPromotion[] = []
   for (const newId of newlyCreatedSchemaIds) {
@@ -50,7 +52,16 @@ export function detectSchemaPromotions(
     const [component, , ...nameParts] = newId.split('.')
     const name = nameParts.join('.')
     for (const [oldId, oldNode] of priorNodes) {
-      if (oldNode.parentId === undefined) continue
+      if (oldNode.parentId === undefined || oldNode.template !== 'Schema' || emittedIds.has(oldId)) continue
+      // A matching name alone is not promotion: design-authored schemas and
+      // other sources' current inline copies retain their own identities.
+      let owner: Node | undefined = oldNode
+      const seen = new Set<string>()
+      while (owner && owner.extractedFrom === undefined && !seen.has(owner.id)) {
+        seen.add(owner.id)
+        owner = owner.parentId === undefined ? undefined : priorNodes.get(owner.parentId)
+      }
+      if (!owner?.extractedFrom || !importingSources.has(owner.extractedFrom) || owner.derivedBy !== `adapter:${importingSources.get(owner.extractedFrom)}`) continue
       if (oldId.split('.')[0] !== component) continue
       if (oldId.endsWith(`.schemas.${name}`)) {
         promotions.push({ oldPrefix: oldId, newPrefix: newId })

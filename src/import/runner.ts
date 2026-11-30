@@ -342,13 +342,19 @@ export async function runImport(
 
   // ADR-009b rule 4: mechanically rewrite edges when a schema was promoted
   // inline → standalone by this run.
-  const promotions = detectSchemaPromotions(priorNodes, newlyCreatedSchemaIds)
+  const emittedIds = new Set(entryResults.flatMap(er => er.nodes.map(n => n.id)))
+  const promotions = detectSchemaPromotions(
+    priorNodes,
+    newlyCreatedSchemaIds,
+    new Map(entryResults.map(er => [er.specPath, er.adapterId])),
+    emittedIds,
+  )
   rewritePromotedSchemaEdges(graph, promotions, allDiagnostics)
   // Owned children omit extractedFrom on disk, so ordinary source reconciliation
   // cannot retire all prior inline copies after a save/load round-trip.
   for (const { oldPrefix } of promotions) {
     for (const [id, node] of graph.nodesById) {
-      if (id === oldPrefix || isOwnedDescendant(graph, id, oldPrefix)) {
+      if (!emittedIds.has(id) && (id === oldPrefix || isOwnedDescendant(graph, id, oldPrefix))) {
         graph.nodesById.set(id, { ...node, state: 'removed' })
       }
     }
