@@ -150,6 +150,8 @@ export type GetLineageOptions = {
   edgeTypes?: EdgeType[]
   excludeNodeTypes?: string[]
   nodeTypes?: string[]
+  namespaces?: string[]
+  excludeNamespaces?: string[]
   includeDanglingEdges?: boolean
   /** When true (default), excludes both `reads` and `uses-type` from inbound traversal. */
   readsOutboundOnly?: boolean
@@ -654,6 +656,8 @@ export function getLineage(graph: Graph, startNodeIds: string[], options: GetLin
   const mapsToExplicit = options.edgeTypes?.includes('maps-to') ?? false
 
   function isIncluded(node: Node, viaEdgeType?: string): boolean {
+    if (options.namespaces?.length && !options.namespaces.includes(node.namespace)) return false
+    if (options.excludeNamespaces?.includes(node.namespace)) return false
     if (allowedTemplates) return allowedTemplates.has(node.template)
     // maps-to endpoints are fields, which are structural by role; include them
     // under the default exclusion so field-level lineage is reachable.

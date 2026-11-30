@@ -173,6 +173,7 @@ function mapLineageNode(
     depth: Number(node.depth),
     via_edge_type: String(node.via_edge_type),
     via_node_id: String(node.via_node_id),
+    ...(node.direction !== undefined ? { direction: node.direction } : {}),
   }
 
   if (lean) return base
@@ -537,6 +538,8 @@ export function createMcpHandlers(graph: Graph, source?: GraphSource, cache?: Mu
           edgeTypes: parseEdgeTypes(args.edge_types, targetGraph),
           nodeTypes: toStringArray(args.node_types),
           excludeNodeTypes: toStringArray(args.exclude_node_types),
+          namespaces: toStringArray(args.namespaces),
+          excludeNamespaces: toStringArray(args.exclude_namespaces),
           includeDanglingEdges: args.include_dangling_edges === true,
           readsOutboundOnly: args.reads_outbound_only !== false,
         }
@@ -1104,6 +1107,8 @@ export function getMcpToolDefinitions(): ToolDefinition[] {
           edge_types: { type: 'array', items: { type: 'string' }, description: 'Edge types to traverse. Default: all non-structural.' },
           node_types: { type: 'array', items: { type: 'string' }, description: 'Template allowlist.' },
           exclude_node_types: { type: 'array', items: { type: 'string' }, description: 'Template denylist.' },
+          namespaces: { type: 'array', items: { type: 'string' }, description: 'Exact namespace allowlist applied during traversal.' },
+          exclude_namespaces: { type: 'array', items: { type: 'string' }, description: 'Exact namespace denylist applied during traversal.' },
           include_dangling_edges: { type: 'boolean', description: 'Include dangling edges. Default false.' },
           reads_outbound_only: { type: 'boolean', description: 'Skip inbound traversal of edge types declared outbound-only (e.g. reads, uses-type) in upstream traversal. Default true.' },
           lean: { type: 'boolean', description: 'Minimal node shape (ids + traversal annotations only). Default true.' },

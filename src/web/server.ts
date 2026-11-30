@@ -230,6 +230,13 @@ function annotateNode(graph: Graph, node: Node): Node {
   return template ? { ...node, properties: annotateNodeRefProperties(graph, node, template) } : node
 }
 
+function parseQueryStringList(value: unknown): string[] {
+  const values = Array.isArray(value) ? value : [value]
+  return values.flatMap(item => typeof item === 'string' ? item.split(',') : [])
+    .map(item => item.trim())
+    .filter(Boolean)
+}
+
 function parseIncludeEdges(value: unknown, graph: Graph): EdgeType[] {
   if (typeof value !== 'string' || value.trim() === '') return []
   const known = graph.edgeTypes ?? new Map(Object.entries(CORE_EDGE_TYPES))
@@ -690,11 +697,7 @@ export function createApp(
         targetGraph = await getGraphForRef(req.query.ref, multiCache, graph)
       }
 
-      const nodeIds = Array.isArray(req.query.node_ids)
-        ? req.query.node_ids.filter((id): id is string => typeof id === 'string')
-        : typeof req.query.node_ids === 'string' && req.query.node_ids
-          ? [req.query.node_ids]
-          : []
+      const nodeIds = parseQueryStringList(req.query.node_ids)
       if (nodeIds.length === 0) {
         res.status(400).json({ error: 'node_ids query param required' })
         return
@@ -705,17 +708,20 @@ export function createApp(
         ? req.query.direction as LineageDirection
         : 'downstream'
       const knownEdgeTypes = targetGraph.edgeTypes ?? new Map(Object.entries(CORE_EDGE_TYPES))
-      const edgeTypes = Array.isArray(req.query.edge_types)
-        ? req.query.edge_types.filter((type): type is EdgeType => typeof type === 'string' && knownEdgeTypes.has(type))
-        : undefined
-      const excludeNodeTypes = Array.isArray(req.query.exclude_node_types)
-        ? req.query.exclude_node_types.filter((type): type is string => typeof type === 'string')
-        : undefined
+      const edgeTypes = parseQueryStringList(req.query.edge_types)
+      const invalidEdgeTypes = edgeTypes.filter(type => !knownEdgeTypes.has(type))
+      if (invalidEdgeTypes.length > 0) {
+        res.status(400).json({ error: `Unknown edge type: ${invalidEdgeTypes.join(', ')}` })
+        return
+      }
       const options: GetLineageOptions = {
         depth: Number.isNaN(rawDepth) ? 2 : rawDepth,
         direction,
-        edgeTypes,
-        excludeNodeTypes,
+        edgeTypes: edgeTypes.length ? edgeTypes : undefined,
+        nodeTypes: parseQueryStringList(req.query.node_types),
+        excludeNodeTypes: parseQueryStringList(req.query.exclude_node_types),
+        namespaces: parseQueryStringList(req.query.namespaces),
+        excludeNamespaces: parseQueryStringList(req.query.exclude_namespaces),
         includeDanglingEdges: req.query.include_dangling_edges === 'true',
         readsOutboundOnly: req.query.reads_outbound_only !== 'false',
       }

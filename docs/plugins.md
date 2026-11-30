@@ -531,6 +531,12 @@ unless explicitly provided. Other existing read endpoints include
 not add server endpoints. Use the context API rather than building fetch URLs
 so requests retain the viewed branch.
 
+`/api/lineage` accepts `node_ids`, `edge_types`, `node_types`,
+`exclude_node_types`, `namespaces` and `exclude_namespaces` as scalar, repeated-key
+or comma-separated query values. Values are trimmed and empty entries ignored.
+Unknown edge types return HTTP 400. Template and exact namespace filters apply
+during traversal, so excluded intermediate nodes stop that path.
+
 ### Refreshing after a graph reload
 
 When the graph reloads, the host increments `ctx.revision` and notifies
