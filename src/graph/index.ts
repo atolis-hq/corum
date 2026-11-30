@@ -1027,7 +1027,7 @@ export function parsePathEndpoint(id: unknown, namespace: unknown): PathEndpoint
   throw new QueryError('Specify exactly one non-empty node ID or namespace per endpoint')
 }
 
-/** Exact top-k simple paths, with reverse-distance pruning and deterministic hop-first ordering. */
+/** Exact top-k simple paths using Yen deviations and bounded BFS shortest-path searches. */
 export function findPaths(graph: Graph, options: FindPathsOptions): { paths: FoundPath[]; nodes: PathNode[] } {
   function bound(value: number | undefined, fallback: number, minimum: number, cap: number): number {
     if (value === undefined) return fallback
@@ -1067,11 +1067,11 @@ export function findPaths(graph: Graph, options: FindPathsOptions): { paths: Fou
     if (!getEdgeTypeDef(graph, type)) throw new QueryError(`Unknown edge type: ${type}`)
   }
   const adjacency = new Map<string, PathStep[]>()
-  const incoming = new Map<string, string[]>()
   function add(from: string, to: string, edge: Edge, reversed: boolean): void {
     const step: PathStep = { from, to, edgeId: edge.id, edgeType: edge.type, ...(reversed ? { reversed: true as const } : {}) }
-    adjacency.set(from, [...(adjacency.get(from) ?? []), step])
-    incoming.set(to, [...(incoming.get(to) ?? []), from])
+    const steps = adjacency.get(from) ?? []
+    steps.push(step)
+    adjacency.set(from, steps)
   }
   const seenEdges = new Set<string>()
   for (const edges of graph.edgesByFrom.values()) for (const edge of edges) {
@@ -1095,41 +1095,86 @@ export function findPaths(graph: Graph, options: FindPathsOptions): { paths: Fou
     return 0
   }
   for (const steps of adjacency.values()) steps.sort(compareStep)
-  const targetSet = new Set(targets.filter(included))
-  const distance = new Map([...targetSet].map(id => [id, 0]))
-  const queue = [...targetSet]
-  for (let i = 0; i < queue.length; i++) {
-    const id = queue[i], d = distance.get(id)!
-    if (d >= depth) continue
-    for (const previous of incoming.get(id) ?? []) if (!distance.has(previous)) {
-      distance.set(previous, d + 1); queue.push(previous)
-    }
+  // A synthetic sink lets Yen distinguish ending at a target from continuing
+  // through it to another target. Every augmented path adds exactly one hop.
+  // Node IDs cannot contain NUL, so this sentinel cannot collide with graph data.
+  const sink = '\0paths-sink'
+  for (const target of targets.filter(included)) {
+    const steps = adjacency.get(target) ?? []
+    steps.unshift({ from: target, to: sink, edgeId: '', edgeType: '' })
+    adjacency.set(target, steps)
   }
-  const paths: FoundPath[] = [], participating = new Set<string>()
-  const starts = sources.filter(included).sort(compare)
-  // Merge per-source candidates at each hop count so ranking does not privilege a namespace member.
-  for (let hops = 0; hops <= depth && paths.length < limit; hops++) {
-    const candidates: Array<{ path: FoundPath; ids: string[] }> = []
-    for (const start of starts) {
-      let count = 0
-      function visit(id: string, steps: PathStep[], ids: string[]): void {
-        if (count >= limit || (distance.get(id) ?? Infinity) > hops - steps.length) return
-        if (steps.length === hops) {
-          if (targetSet.has(id)) { candidates.push({ path: { length: hops, steps }, ids }); count++ }
-          return
-        }
-        for (const step of adjacency.get(id) ?? []) {
-          if (!ids.includes(step.to)) visit(step.to, [...steps, step], [...ids, step.to])
-          if (count >= limit) break
-        }
+  const incoming = new Map<string, PathStep[]>()
+  for (const steps of adjacency.values()) for (const step of steps) {
+    const list = incoming.get(step.to) ?? []
+    list.push(step)
+    incoming.set(step.to, list)
+  }
+  const stepKey = (step: PathStep): string => JSON.stringify([step.edgeId, step.from, step.to])
+  type Candidate = { path: FoundPath; ids: string[] }
+  const rank = (a: Candidate, b: Candidate): number => a.path.length - b.path.length || comparePath(a.path, b.path) || compare(a.ids[0], b.ids[0])
+  // Each search visits every eligible vertex/edge at most once. Recompute
+  // distances with prefix vertices removed, so cycles behind a hub cannot
+  // trigger enumeration of paths that would have to revisit that hub.
+  function shortest(start: string, bannedNodes: Set<string>, bannedSteps: Set<string>, budget: number): PathStep[] | undefined {
+    const distance = new Map<string, number>([[sink, 0]])
+    const queue = [sink]
+    for (let i = 0; i < queue.length; i++) {
+      const id = queue[i], d = distance.get(id)!
+      if (d >= budget) continue
+      for (const step of incoming.get(id) ?? []) {
+        if (bannedNodes.has(step.from) || bannedSteps.has(stepKey(step)) || distance.has(step.from)) continue
+        distance.set(step.from, d + 1)
+        queue.push(step.from)
       }
-      visit(start, [], [start])
     }
-    candidates.sort((a, b) => comparePath(a.path, b.path) || compare(a.ids[0], b.ids[0]))
-    for (const { path, ids } of candidates.slice(0, limit - paths.length)) {
-      paths.push(path); ids.forEach(id => participating.add(id))
+    if (!distance.has(start)) return undefined
+    const steps: PathStep[] = []
+    let id = start
+    while (id !== sink) {
+      const step = adjacency.get(id)!.find(s => !bannedNodes.has(s.to) && !bannedSteps.has(stepKey(s)) && distance.get(s.to) === distance.get(id)! - 1)!
+      steps.push(step)
+      id = step.to
+    }
+    return steps
+  }
+  const candidates: Candidate[] = []
+  for (const start of sources.filter(included).sort(compare)) {
+    const initial = shortest(start, new Set(), new Set(), depth + 1)
+    if (!initial) continue
+    const accepted: PathStep[][] = [initial]
+    const pending = new Map<string, PathStep[]>()
+    const known = new Set<string>([JSON.stringify(initial.map(stepKey))])
+    for (let k = 1; k < limit; k++) {
+      const previous = accepted[k - 1]
+      const bannedNodes = new Set<string>()
+      for (let i = 0; i < previous.length; i++) {
+        const prefix = previous.slice(0, i)
+        const bannedSteps = new Set<string>()
+        for (const path of accepted) {
+          if (path.length > i && prefix.every((step, j) => stepKey(step) === stepKey(path[j]))) bannedSteps.add(stepKey(path[i]))
+        }
+        const spur = shortest(previous[i].from, bannedNodes, bannedSteps, depth + 1 - i)
+        if (spur) {
+          const path = [...prefix, ...spur], key = JSON.stringify(path.map(stepKey))
+          if (!known.has(key)) { known.add(key); pending.set(key, path) }
+        }
+        bannedNodes.add(previous[i].from)
+      }
+      const ranked = [...pending.entries()].sort(([, a], [, b]) => a.length - b.length || comparePath({ length: a.length, steps: a }, { length: b.length, steps: b }))
+      if (!ranked.length) break
+      const [key, next] = ranked[0]
+      pending.delete(key)
+      accepted.push(next)
+    }
+    for (const augmented of accepted) {
+      const steps = augmented.slice(0, -1)
+      candidates.push({ path: { length: steps.length, steps }, ids: [start, ...steps.map(s => s.to)] })
     }
   }
+  const selected = candidates.sort(rank).slice(0, limit)
+  const paths = selected.map(c => c.path)
+  const participating = new Set(selected.flatMap(c => c.ids))
   const nodes = [...participating].sort(compare).map(id => {
     const n = graph.nodesById.get(id)!
     return options.lean === false ? n : { id: n.id, template: n.template, namespace: n.namespace, state: n.state, stability: n.stability }

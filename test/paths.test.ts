@@ -1,5 +1,10 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { loadGraph } from '../src/loader/index.js'
+import { FileGraphSource } from '../src/source/file-source.js'
+import type { GraphSource } from '../src/source/index.js'
+import { fileURLToPath } from 'node:url'
 import { findPaths, parsePathEndpoint } from '../src/graph/index.js'
 import type { Graph, Node, Edge } from '../src/schema/index.js'
 import { createMcpHandlers, getMcpToolDefinitions } from '../src/mcp/index.js'
@@ -25,25 +30,45 @@ describe('findPaths', () => {
     assert.equal(findPaths(graph, { from: 'a', to: 'd', maxPaths: 1 }).paths.length, 1)
     assert.deepEqual(findPaths(graph, { from: 'a', to: 'd', maxDepth: 1 }), { paths: [], nodes: [] })
   })
-  it('matches an exhaustive oracle on cyclic graphs with multiple namespace endpoints', () => {
-    for (let seed = 1; seed <= 20; seed++) {
+  it('matches an exhaustive oracle across cycles, namespace overlaps and parallel edges', () => {
+    const compare = (a: string, b: string): number => a < b ? -1 : a > b ? 1 : 0
+    for (let seed = 1; seed <= 60; seed++) for (const direction of ['directed', 'undirected'] as const) {
       const graph = fixture()
       let random = seed
       const edges: Edge[] = []
       for (const from of ['a', 'b', 'c', 'd']) for (const to of ['a', 'b', 'c', 'd']) {
         random = (random * 1664525 + 1013904223) >>> 0
-        if (from !== to && random % 3 === 0) edges.push({ id: from + to, from, to, type: 'calls', state: 'proposed', stability: 'unstable' })
+        if (from !== to && random % 3 === 0) {
+          edges.push({ id: from + to, from, to, type: 'calls', state: 'proposed', stability: 'unstable' })
+          if (seed % 7 === 0) edges.push({ ...edges[edges.length - 1], id: from + to + '-parallel' })
+        }
       }
       graph.edgesByFrom = new Map([...graph.nodesById.keys()].map(id => [id, edges.filter(e => e.from === id)]))
-      const expected: string[][] = []
-      function walk(id: string, visited: string[], path: string[]): void {
-        if (id === 'd') expected.push(path)
-        for (const e of graph.edgesByFrom.get(id) ?? []) if (!visited.includes(e.to)) walk(e.to, [...visited, e.to], [...path, e.id])
+      const targets = seed % 2 ? ['d'] : ['a', 'b', 'c']
+      const maxDepth = seed % 4, maxPaths = seed % 8 + 1
+      type Oracle = { ids: string[]; steps: Array<{ edgeId: string; from: string; to: string }> }
+      const expected: Oracle[] = []
+      function walk(id: string, visited: string[], steps: Oracle['steps']): void {
+        if (targets.includes(id)) expected.push({ ids: visited, steps })
+        if (steps.length >= maxDepth) return
+        for (const edge of edges) {
+          const next = edge.from === id ? edge.to : direction === 'undirected' && edge.to === id ? edge.from : undefined
+          if (next && !visited.includes(next)) walk(next, [...visited, next], [...steps, { edgeId: edge.id, from: id, to: next }])
+        }
       }
       for (const start of ['a', 'b', 'c']) walk(start, [start], [])
-      expected.sort((a, b) => a.length - b.length || (a.join(',') < b.join(',') ? -1 : a.join(',') > b.join(',') ? 1 : 0))
-      const actual = findPaths(graph, { from: { namespace: 'source' }, to: 'd', maxPaths: 2, maxDepth: 3 })
-      assert.deepEqual(actual.paths.map(p => p.steps.map(s => s.edgeId)), expected.slice(0, 2))
+      expected.sort((a, b) => {
+        if (a.steps.length !== b.steps.length) return a.steps.length - b.steps.length
+        for (let i = 0; i < a.steps.length; i++) {
+          const x = a.steps[i], y = b.steps[i]
+          const order = compare(x.edgeId, y.edgeId) || compare(x.from, y.from) || compare(x.to, y.to)
+          if (order) return order
+        }
+        return compare(a.ids[0], b.ids[0])
+      })
+      const actual = findPaths(graph, { from: { namespace: 'source' }, to: { namespace: seed % 2 ? 'target' : 'source' }, direction, maxPaths, maxDepth })
+      assert.deepEqual(actual.paths.map(p => p.steps.map(s => s.edgeId)), expected.slice(0, maxPaths).map(p => p.steps.map(s => s.edgeId)), 'seed ' + seed + ' ' + direction)
+      assert.deepEqual(actual.nodes.map(n => n.id), [...new Set(expected.slice(0, maxPaths).flatMap(p => p.ids))].sort())
     }
   })
 
@@ -100,4 +125,100 @@ describe('findPaths', () => {
       assert.equal((await handlers.find_paths({ from: 'a', to: 'd', max_depth: -1 })).isError, true)
     } finally { await handle.close() }
   })
+  it('finishes a hub with a dense cyclic dead end at depth 15', () => {
+    // Run out of process: a regression must fail on timeout rather than hang
+    // the test runner's event loop alongside the server it is protecting.
+    const moduleUrl = new URL('../src/graph/index.js', import.meta.url).href
+    const script = `
+      import { findPaths } from ${JSON.stringify(moduleUrl)}
+      const ids = ['a', 'y', 'd', ...Array.from({ length: 12 }, (_, i) => 'c' + i)]
+      const nodes = ids.map(id => ({ id, template: 'Thing', namespace: 'n', state: 'proposed', stability: 'unstable', properties: {} }))
+      const pairs = [['a', 'y'], ['y', 'd']]
+      for (const from of ids.slice(3)) {
+        pairs.push(['y', from], [from, 'y'])
+        for (const to of ids.slice(3)) if (from !== to) pairs.push([from, to])
+      }
+      const edges = pairs.map(([from, to], i) => ({ id: 'e' + i, from, to, type: 'calls', state: 'proposed', stability: 'unstable' }))
+      const graph = { nodesById: new Map(nodes.map(n => [n.id, n])), edgesByFrom: new Map(ids.map(id => [id, edges.filter(e => e.from === id)])), edgesByTo: new Map(), templates: new Map(), diagnostics: [] }
+      for (const direction of ['directed', 'undirected']) {
+        const result = findPaths(graph, { from: 'a', to: 'd', direction, maxDepth: 15 })
+        if (result.paths.length !== 1 || result.paths[0].length !== 2) throw new Error('wrong paths')
+      }
+    `
+    const result = spawnSync(process.execPath, ['--input-type=module', '-e', script], { timeout: 5000, encoding: 'utf8' })
+    assert.equal(result.error, undefined, String(result.error))
+    assert.equal(result.status, 0, result.stderr)
+  })
+
+  it('returns zero-hop namespace overlaps before positive paths', () => {
+    const result = findPaths(fixture(), { from: { namespace: 'source' }, to: { namespace: 'source' }, maxPaths: 5 })
+    assert.deepEqual(result.paths.map(p => p.length), [0, 0, 0, 1, 1])
+    assert.deepEqual(result.paths.slice(3).map(p => p.steps[0].edgeId), ['ab', 'ac'])
+    const zero = findPaths(fixture(), { from: { namespace: 'source' }, to: { namespace: 'source' }, maxDepth: 0 })
+    assert.equal(zero.paths.length, 3)
+    assert.deepEqual(zero.nodes.map(n => n.id), ['a', 'b', 'c'])
+  })
+
+  it('allows explicitly targeted or selected field lineage with loaded structural templates', async () => {
+    const graphDir = fileURLToPath(new URL('../../fixtures/sample-graph', import.meta.url))
+    const graph = await loadGraph({ graphPath: graphDir })
+    const edge = [...graph.edgesByFrom.values()].flat().find(e => e.type === 'maps-to')!
+    const from = graph.nodesById.get(edge.from)!, to = graph.nodesById.get(edge.to)!
+    // Retain the real template hierarchy, isolating one field relationship.
+    graph.nodesById = new Map([[from.id, from], [to.id, to]])
+    graph.edgesByFrom = new Map([[from.id, [edge]]])
+    const selectors = { from: { namespace: from.namespace }, to: { namespace: to.namespace } }
+    assert.equal(findPaths(graph, selectors).paths.length, 0, 'fields are structural and excluded by default')
+    assert.ok(findPaths(graph, { ...selectors, edgeTypes: ['maps-to'] }).paths.some(p => p.length === 1))
+    assert.equal(findPaths(graph, { from: from.id, to: to.id }).paths[0].length, 1)
+    assert.equal(findPaths(graph, { from: from.id, to: to.id, excludeNodeTypes: [to.template] }).paths.length, 0)
+  })
+
+  it('matches HTTP namespace allow/deny filtering, including namespace endpoints', async () => {
+    const graph = fixture(), handlers = createMcpHandlers(graph)
+    const handle = await startWebServer(graph, { port: 0 })
+    try {
+      for (const filters of [{ namespaces: ['source', 'target'] }, { namespaces: ['source'] }, { exclude_namespaces: ['target'] }]) {
+        const params = new URLSearchParams({ from_namespace: 'source', to_namespace: 'target' })
+        for (const [key, values] of Object.entries(filters)) params.set(key, values.join(','))
+        const response = await fetch(`http://localhost:${handle.port}/api/paths?${params}`)
+        assert.equal(response.status, 200)
+        const payload = await response.json() as { paths: unknown[] }
+        const mcp = await handlers.find_paths({ from_namespace: 'source', to_namespace: 'target', ...filters, format: 'json' })
+        assert.deepEqual(payload, JSON.parse(mcp.content[0].text))
+        assert.equal(payload.paths.length > 0, 'namespaces' in filters && filters.namespaces!.length === 2)
+      }
+    } finally { await handle.close() }
+  })
+
+  it('selects the same non-default graph with HTTP ref and MCP branch', async () => {
+    const base = new FileGraphSource({ graphDir: fileURLToPath(new URL('../../fixtures/sample-graph', import.meta.url)) })
+    const from = 'orders.APIEndpoint.complete-order', to = 'orders.DomainModel.order.operations.complete'
+    const source: GraphSource = {
+      defaultBranch: async () => 'main', listBranches: async () => ['main', 'feature/paths'],
+      loadPackContent: ref => base.loadPackContent(ref),
+      loadGraphContent: async ref => {
+        const content = await base.loadGraphContent(ref)
+        for (const key of content.keys()) if (key.startsWith('edges/')) content.delete(key)
+        if (ref === 'feature/paths') content.set('edges/paths.yaml', JSON.stringify({ edges: [{ from, to, type: 'calls', state: 'proposed', stability: 'unstable' }] }))
+        return content
+      },
+      commit: async () => { throw new Error('read-only test source') },
+      head: async ref => ref, log: async () => [],
+    }
+    const graph = await loadGraph({ source }), handlers = createMcpHandlers(graph, source)
+    const handle = await startWebServer(graph, { port: 0, source })
+    try {
+      for (const ref of ['main', 'feature/paths']) {
+        const params = new URLSearchParams({ from, to, ref, edge_types: 'calls' })
+        const response = await fetch(`http://localhost:${handle.port}/api/paths?${params}`)
+        assert.equal(response.status, 200)
+        const payload = await response.json() as { paths: unknown[] }
+        const mcp = await handlers.find_paths({ from, to, branch: ref, edge_types: ['calls'], format: 'json' })
+        assert.deepEqual(payload, JSON.parse(mcp.content[0].text))
+        assert.equal(payload.paths.length, ref === 'main' ? 0 : 1)
+      }
+    } finally { await handle.close() }
+  })
+
 })
