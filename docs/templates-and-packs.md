@@ -201,7 +201,8 @@ The `handlers` pack depends only on `core`, so it leaves out the domain-specific
 above (kept in this repository as `fixtures/handlers-writes-pack`) lets
 `CommandHandler --writes--> ReadModel` edges lint without the
 `edge type 'writes' is not declared as outgoing or supported by template
-'CommandHandler'` warning:
+'CommandHandler'` warning. Install it from wherever your team keeps it (the path
+below is illustrative):
 
 ```bash
 corum pack install handlers-writes --path ./packs/handlers-writes

@@ -19,6 +19,7 @@ export function applyTemplateExtensions(
   edgeTypes: Map<string, EdgeTypeDef>,
   diagnostics: Diagnostic[],
 ): void {
+  const additions: Addition[] = []
   const keys = listYamlKeys(packContent, '').filter(key => key.endsWith('/template-extensions.yaml'))
   for (const key of keys) {
     const pack = key.slice(0, key.length - '/template-extensions.yaml'.length).split('/').pop() ?? key
@@ -90,11 +91,38 @@ export function applyTemplateExtensions(
             error(`template extension for '${target}': hidden edge type '${entry}' cannot be added to a template`)
             continue
           }
-          addEntry(templates, template, dir, entry, pack)
+          additions.push({ template, dir, entry, pack })
         }
       }
     }
   }
+
+  // Apply in a fixed order, independent of file order: ancestors before
+  // descendants (so a subtype that copies an inherited block sees every base
+  // extension), then by template, direction, pack and entry.
+  const depth = new Map<string, number>()
+  for (const t of templates.values()) depth.set(t.name, extendsDepth(templates, t.name))
+  additions.sort((a, b) =>
+    (depth.get(a.template.name) ?? 0) - (depth.get(b.template.name) ?? 0) ||
+    a.template.name.localeCompare(b.template.name) ||
+    a.dir.localeCompare(b.dir) ||
+    a.pack.localeCompare(b.pack) ||
+    a.entry.localeCompare(b.entry))
+  for (const { template, dir, entry, pack } of additions) addEntry(templates, template, dir, entry, pack)
+}
+
+interface Addition { template: Template; dir: Direction; entry: string; pack: string }
+
+function extendsDepth(templates: Map<string, Template>, name: string): number {
+  const seen = new Set<string>()
+  let n = 0
+  let current = templates.get(name)
+  while (current?.extends && !seen.has(current.name)) {
+    seen.add(current.name)
+    n++
+    current = templates.get(current.extends)
+  }
+  return n
 }
 
 function addEntry(

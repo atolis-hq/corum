@@ -1,12 +1,17 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import os from 'node:os'
+import { spawnSync } from 'node:child_process'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { loadPacks } from '../src/loader/pack-loader.js'
 import { loadEdgeTypes } from '../src/loader/edge-type-loader.js'
 import { applyTemplateExtensions } from '../src/loader/template-extension-loader.js'
 import { loadGraph } from '../src/loader/index.js'
+import { createMcpHandlers } from '../src/mcp/index.js'
+import { startWebServer } from '../src/web/server.js'
+import { installPackFiles } from '../src/pack/installer.js'
 import { getEdgeTypeConstraints } from '../src/graph/roles.js'
 import { FileGraphSource } from '../src/source/file-source.js'
 import { LoadError } from '../src/schema/index.js'
@@ -123,5 +128,135 @@ describe('template extensions', () => {
     const { templates, diagnostics } = apply(map)
     assert.deepEqual(diagnostics, [])
     assert.ok(getEdgeTypeConstraints(templates, 'CommandHandler')?.outgoing?.includes('writes'))
+  })
+
+  it('gives the same result whatever order extensions are applied in', () => {
+    const files: Array<[string, string]> = [
+      ['a', 'CommandHandler:\n  edge-types:\n    outgoing: [implements]\n'],
+      ['b', WRITES],
+      ['c', 'CommandHandler:\n  edge-types:\n    outgoing: [maps-to]\n    incoming: [writes]\n'],
+    ]
+    const results: string[] = []
+    for (const order of [[0, 1, 2], [2, 1, 0], [1, 2, 0], [0, 2, 1]]) {
+      const map = content(BASE)
+      for (const i of order) map.set(files[i][0] + '/template-extensions.yaml', files[i][1])
+      const { templates, diagnostics } = apply(map)
+      assert.deepEqual(diagnostics, [])
+      results.push(JSON.stringify({
+        ch: templates.get('CommandHandler')!['edge-types'],
+        chProv: templates.get('CommandHandler')!.edgeTypeExtensions,
+        h: templates.get('Handler')!['edge-types'],
+      }))
+      assert.ok(getEdgeTypeConstraints(templates, 'CommandHandler')!.outgoing!.includes('writes'))
+    }
+    assert.equal(new Set(results).size, 1)
+  })
+
+  it('applies subtype-before-base keys in one file the same way', () => {
+    const { templates } = apply(content(BASE, {
+      mine: 'CommandHandler:\n  edge-types:\n    outgoing: [implements]\nHandler:\n  edge-types:\n    outgoing: [writes]\n',
+    }))
+    const outgoing = getEdgeTypeConstraints(templates, 'CommandHandler')!.outgoing!
+    assert.ok(outgoing.includes('writes') && outgoing.includes('implements'))
+  })
+})
+
+describe('template extensions: end to end', () => {
+  function makeGraphDir(): string {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'corum-ext-'))
+    const packs = ['core', 'domain', 'handlers', 'messaging'].map(p =>
+      '  - name: ' + p + '\n    path: ' + path.join(packsDir, p)).join('\n')
+    fs.writeFileSync(path.join(dir, 'graph.yaml'),
+      'schemaVersion: "1"\ntemplatePacks:\n' + packs + '\n  - name: handlers-writes\n    path: ' +
+      path.join(dir, 'ext-pack') + '\n')
+    fs.mkdirSync(path.join(dir, 'nodes'))
+    const meta = 'schemaVersion: "1"\nmetadata:\n  component: orders\n  state: proposed\n  stability: unstable\n  lastModifiedAt: "2026-01-01"\n'
+    fs.writeFileSync(path.join(dir, 'nodes/handler.yaml'),
+      'id: orders.CommandHandler.place\ntemplate: CommandHandler\n' + meta + 'properties:\n  description: Places an order\n')
+    fs.writeFileSync(path.join(dir, 'nodes/rm.yaml'),
+      'id: orders.ReadModel.summary\ntemplate: ReadModel\n' + meta + 'properties:\n  description: Summary\n')
+    fs.mkdirSync(path.join(dir, 'edges'))
+    fs.writeFileSync(path.join(dir, 'edges/e.yaml'),
+      'edges:\n  - from: orders.CommandHandler.place\n    to: orders.ReadModel.summary\n    type: writes\n    state: proposed\n    stability: unstable\n')
+    return dir
+  }
+
+  const warning = /edge type 'writes' is not declared as outgoing or supported by template 'CommandHandler'/
+
+  it('lints CommandHandler --writes--> ReadModel clean with the example pack, and warns without it', async () => {
+    const dir = makeGraphDir()
+    try {
+      fs.mkdirSync(path.join(dir, 'ext-pack'))
+      const without = await loadGraph({ graphPath: dir, strict: false })
+      assert.ok(without.diagnostics.some(d => warning.test(d.message)), 'expected the warning without the pack')
+
+      fs.cpSync(path.join(repoRoot, 'fixtures/handlers-writes-pack'), path.join(dir, 'ext-pack'), { recursive: true })
+      const withPack = await loadGraph({ graphPath: dir, strict: false })
+      assert.deepEqual(withPack.diagnostics.filter(d => d.message.includes('writes')), [])
+      assert.equal(withPack.diagnostics.filter(d => d.severity === 'error').length, 0)
+      assert.ok(withPack.edgesByFrom.get('orders.CommandHandler.place')?.some(e => e.type === 'writes'))
+
+      const handlers = createMcpHandlers(withPack)
+      const tpl = JSON.parse((await handlers.get_template({ name: 'Handler', format: 'json' })).content[0].text)
+      assert.deepEqual(tpl.edgeTypeExtensions, { outgoing: { writes: ['ext-pack'] } })
+
+      const handle = await startWebServer(withPack, { port: 0 })
+      try {
+        const res = await fetch('http://localhost:' + handle.port + '/api/templates')
+        const body = await res.json() as Array<{ name: string; edgeTypeExtensions?: unknown; edgeTypes?: { outgoing?: string[] } }>
+        const handler = body.find(t => t.name === 'Handler')!
+        assert.deepEqual(handler.edgeTypeExtensions, { outgoing: { writes: ['ext-pack'] } })
+        assert.ok(handler.edgeTypes?.outgoing?.includes('writes'))
+      } finally {
+        await handle.close()
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('installs the example pack with corum pack install --path and applies it', async () => {
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'corum-ext-cli-'))
+    try {
+      fs.mkdirSync(path.join(cwd, '.corum/graph'), { recursive: true })
+      fs.writeFileSync(path.join(cwd, '.corum/graph/graph.yaml'),
+        'schemaVersion: "1"\ntemplatePacks:\n' +
+        ['core', 'domain', 'handlers'].map(p => '  - name: ' + p + '\n    path: ' + path.join(packsDir, p)).join('\n') + '\n')
+      const result = spawnSync(process.execPath, [
+        path.join(repoRoot, 'dist/src/bin/corum.js'), 'pack', 'install', 'handlers-writes',
+        '--path', path.join(repoRoot, 'fixtures/handlers-writes-pack'),
+      ], { cwd, encoding: 'utf8' })
+      assert.equal(result.status, 0, result.stderr)
+      assert.ok(fs.existsSync(path.join(cwd, '.corum/packs/handlers-writes/template-extensions.yaml')))
+      const graph = await loadGraph({ graphPath: path.join(cwd, '.corum/graph'), strict: false })
+      assert.ok(getEdgeTypeConstraints(graph.templates, 'CommandHandler')?.outgoing?.includes('writes'))
+    } finally {
+      fs.rmSync(cwd, { recursive: true, force: true })
+    }
+  })
+
+  it('fetches template-extensions.yaml on remote install only when listed in files', async () => {
+    const base = 'https://example.test/packs/mine'
+    const extYaml = WRITES
+    const fetchFn = (async (url: string | URL | Request) => {
+      const key = url.toString()
+      const body: Record<string, string> = {
+        [base + '/pack.yaml']: String(fetchedPackYaml),
+        [base + '/template-extensions.yaml']: extYaml,
+      }
+      if (body[key] === undefined) return { ok: false, status: 404, statusText: 'Not Found' } as unknown as Response
+      return { ok: true, text: async () => body[key] } as unknown as Response
+    }) as typeof fetch
+    let fetchedPackYaml = 'name: mine\nversion: "1.0.0"\ntemplates: []\nfiles:\n  - template-extensions.yaml\n'
+    for (const listed of [true, false]) {
+      fetchedPackYaml = 'name: mine\nversion: "1.0.0"\ntemplates: []\n' + (listed ? 'files:\n  - template-extensions.yaml\n' : '')
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'corum-ext-remote-'))
+      try {
+        await installPackFiles(base, path.join(dir, 'mine'), fetchFn)
+        assert.equal(fs.existsSync(path.join(dir, 'mine/template-extensions.yaml')), listed)
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true })
+      }
+    }
   })
 })
