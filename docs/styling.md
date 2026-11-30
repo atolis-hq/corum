@@ -347,3 +347,10 @@ Documented since version 2 (`--corum-tokens-version: 2`):
   `explorer-nav-*`, `ns-kind-pill` to `explorer-kind-pill`, `signal-dot*` to `explorer-signal-dot*`, and the Graph
   state classes `faded`, `focal`, `inactive` to `graph-faded`, `graph-focal`, `graph-inactive`. They were never part of
   the documented contract.
+
+### Provenance footer
+
+Use `provenance-footer` (since 2) for quiet reference information below page content.
+It spans the available width with a top rule and small muted text. Label each group
+with `label-xs`; render each opaque value with `provenance-value` with `mono` (since 2).
+Values wrap anywhere, remain selectable, and need no links or disclosure controls.
