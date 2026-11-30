@@ -176,6 +176,14 @@ describe('MCP handlers', () => {
         const branchResult = await handlers.list_nodes({ branch: 'feat/add-payment', format: 'json' })
         const branchNodes = JSON.parse(branchResult.content[0].text) as Array<Record<string, unknown>>
 
+        const summary = async (branch?: string) => JSON.parse((await handlers.get_coupling_summary({ branch, format: 'json' })).content[0].text)
+        assert.equal((await summary('feat/add-payment')).groups[0].nodeCount, (await summary()).groups[0].nodeCount + 1)
+        const server = await startWebServer(mainGraph, { port: 0, source })
+        try {
+          const response = await fetch(`http://localhost:${server.port}/api/graph/rollup?ref=feat%2Fadd-payment`)
+          assert.equal(response.status, 200)
+          assert.deepEqual(await response.json(), await summary('feat/add-payment'))
+        } finally { await server.close() }
         assert.ok(!defaultNodes.some(node => node.id === 'orders.DomainModel.payment'))
         assert.ok(branchNodes.some(node => node.id === 'orders.DomainModel.payment'))
       } finally {
@@ -1023,6 +1031,13 @@ describe('MCP write tools', () => {
       assert.equal(renameResult.recordedTrail, true, 'invoice exists on the default branch head')
 
       // Reads reflect the working session mid-session — with and without a branch arg.
+      for (const branch of [undefined, 'feat/edit']) {
+        const rollup = await handlers.get_coupling_summary({ branch, format: 'json' })
+        assert.equal(rollup.isError, undefined, rollup.content[0].text)
+        const count = JSON.parse(rollup.content[0].text).groups.reduce((n: number, g: { nodeCount: number }) => n + g.nodeCount, 0)
+        assert.equal(count, getActiveSession()!.graph.nodesById.size)
+        assert.notEqual(count, mainGraph.nodesById.size)
+      }
       const midSession = await handlers.list_nodes({ format: 'json' })
       const midNodes = JSON.parse(midSession.content[0].text) as Array<Record<string, unknown>>
       assert.ok(midNodes.some(n => n.id === 'orders.Schema.bill'), 'rename visible to un-branched reads')
