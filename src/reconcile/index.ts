@@ -41,7 +41,7 @@ export function diffNodes(
     }
 
     // Same owner: an omitted list keeps the stored one. New owner: its list replaces, omitted clears.
-    const sameOwner = current.extractedFrom === node.extractedFrom
+    const sameOwner = owningSource(current, existing) === node.extractedFrom
     const merged: Node = withSources({
       ...current,
       properties: mergeProperties(current, node.properties, node.derivation),
@@ -67,6 +67,18 @@ export function diffNodes(
   }
 
   return { toAdd, toUpdate, toRemove }
+}
+
+/** Importing spec of a node; owned children don't persist `extractedFrom`, so inherit from the nearest owner that has it. */
+function owningSource(node: Node, existing: Map<string, Node>): string | undefined {
+  const seen = new Set<string>()
+  let cursor: Node | undefined = node
+  while (cursor && !seen.has(cursor.id)) {
+    if (cursor.extractedFrom !== undefined) return cursor.extractedFrom
+    seen.add(cursor.id)
+    cursor = cursor.parentId !== undefined ? existing.get(cursor.parentId) : undefined
+  }
+  return undefined
 }
 
 /** Copy of the node with `sources` set; an empty or absent list leaves no key (matches a save/reload round-trip). */

@@ -392,6 +392,8 @@ describe('MCP handlers', () => {
         const result = await handlers.list_nodes({ namespace: 'orders', include_provenance: include, format: 'json' })
         const text = result.content[0].text
         assert.equal(text.includes('repo:src/Order.cs#Order'), include)
+        const cluster = await handlers.get_cluster({ node_id: 'orders.DomainModel.order', include_provenance: include, format: 'json' })
+        assert.equal(cluster.content[0].text.includes('repo:src/Order.cs#Order'), include)
       }
     })
 
