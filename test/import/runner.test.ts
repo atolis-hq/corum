@@ -711,4 +711,122 @@ describe('import runner — schema promotion (ADR-009b rule 4)', () => {
       cleanup()
     }
   })
+  it('converges two prior inline copies and deduplicates authored edges on transitive promotion', async () => {
+    const { graphDir, cleanup } = await setupGraphDir()
+    try {
+      const specPath = path.join(graphDir, 'wrapped.json')
+      const config: ImportConfig = {
+        imports: [{ adapter: 'openapi', spec: specPath, componentMapping: { strategy: 'uri-segment', segment: 0 } }],
+      }
+      const operation = (operationId: string, wrapper: string) => ({
+        get: { operationId, responses: { '200': { description: 'OK',
+          content: { 'application/json': { schema: { $ref: `#/components/schemas/${wrapper}` } } },
+        } } },
+      })
+      const schemas = {
+        GetOrderResponse: { type: 'object', properties: { data: { allOf: [{ $ref: '#/components/schemas/OrderItem' }] } } },
+        ListOrdersResponse: { type: 'object', properties: { data: { type: 'array', items: { $ref: '#/components/schemas/OrderItem' } } } },
+        OrderItem: { type: 'object', properties: { id: { type: 'string' } } },
+      }
+      const writeSpec = (paths: Record<string, unknown>) => fs.writeFileSync(specPath, JSON.stringify({
+        openapi: '3.0.3', info: { title: 'Orders', version: '1' }, paths, components: { schemas },
+      }))
+      const first = { '/orders/one': operation('GetOrder', 'GetOrderResponse') }
+      const second = { '/orders': operation('ListOrders', 'ListOrdersResponse') }
+      // Separate single-operation imports reproduce the old graph's two inline identities.
+      for (const paths of [first, second]) {
+        writeSpec(paths)
+        await runImport(config, makeRuntimeConfig(graphDir))
+      }
+      const prior = await loadGraph({ graphPath: graphDir })
+      for (const name of ['GetOrder', 'ListOrders']) {
+        assert.ok(prior.nodesById.has(`orders.APIEndpoint.${name}.schemas.OrderItem.fields.id`))
+      }
+      fs.writeFileSync(path.join(graphDir, 'edges', 'wrapped.edges.yaml'), JSON.stringify({
+        edges: ['GetOrder', 'ListOrders'].flatMap(name => [
+          { from: 'orders.DomainModel.order.schemas.order.fields.id',
+            to: `orders.APIEndpoint.${name}.schemas.OrderItem.fields.id`, type: 'maps-to',
+            state: 'agreed', stability: 'stable' },
+          { from: `orders.APIEndpoint.${name}.schemas.OrderItem.fields.id`,
+            to: 'orders.DomainModel.order.schemas.order.fields.id', type: 'derived-from',
+            state: 'agreed', stability: 'stable' },
+        ]),
+      }))
+      writeSpec({ ...first, ...second })
+      const result = await runImport(config, makeRuntimeConfig(graphDir))
+      assert.ok(!result.diagnostics.some(d => d.severity === 'error'), JSON.stringify(result.diagnostics))
+      const graph = await loadGraph({ graphPath: graphDir })
+      assert.ok(graph.nodesById.has('orders.Schema.OrderItem.fields.id'))
+      assert.equal((graph.edgesByTo.get('orders.Schema.OrderItem.fields.id') ?? []).filter(e => e.type === 'maps-to').length, 1)
+      assert.equal((graph.edgesByFrom.get('orders.Schema.OrderItem.fields.id') ?? []).filter(e => e.type === 'derived-from').length, 1)
+      for (const name of ['GetOrder', 'ListOrders']) {
+        const old = `orders.APIEndpoint.${name}.schemas.OrderItem`
+        assert.ok(![...graph.nodesById.values()].some(n => n.state !== 'removed' && (n.id === old || n.id.startsWith(old + '.'))))
+        assert.ok(![...graph.edgesByFrom.values()].flat().some(e => ['maps-to', 'derived-from'].includes(e.type) && (e.from.startsWith(old) || e.to.startsWith(old))))
+      }
+    } finally {
+      cleanup()
+    }
+  })
+
+})
+
+describe('schema promotion ownership boundaries', () => {
+  function spec(name: string, operations: string[]): string {
+    return JSON.stringify({
+      openapi: '3.0.3', info: { title: 'Orders', version: '1' },
+      components: { schemas: { [name]: { type: 'object', properties: { id: { type: 'string' } } } } },
+      paths: Object.fromEntries(operations.map(operationId => [`/orders/${operationId}`, {
+        get: { operationId, responses: { '200': { description: 'OK', content: {
+          'application/json': { schema: { $ref: `#/components/schemas/${name}` } },
+        } } } },
+      }])),
+    })
+  }
+
+  it('preserves a same-named hand-authored DomainModel schema and its edges', async () => {
+    const { graphDir, cleanup } = await setupGraphDir()
+    try {
+      const specPath = path.join(graphDir, 'order.json')
+      fs.writeFileSync(specPath, spec('order', ['one', 'two']))
+      const before = await loadGraph({ graphPath: graphDir })
+      const designId = 'orders.DomainModel.order.schemas.order'
+      const designNodes = [...before.nodesById.values()].filter(n => n.id === designId || n.id.startsWith(designId + '.'))
+      const designEdges = [...before.edgesByFrom.values()].flat().filter(e => e.from.startsWith(designId) || e.to.startsWith(designId))
+      assert.ok(designNodes.length > 1)
+      assert.ok(designEdges.length > 0)
+      await runImport({ imports: [{ adapter: 'openapi', spec: specPath,
+        componentMapping: { strategy: 'uri-segment', segment: 0 } }] }, makeRuntimeConfig(graphDir))
+      const after = await loadGraph({ graphPath: graphDir })
+      assert.ok(after.nodesById.has('orders.Schema.order'))
+      for (const node of designNodes) assert.deepEqual(after.nodesById.get(node.id), node)
+      const afterEdges = new Map([...after.edgesByFrom.values()].flat().map(e => [e.id, e]))
+      for (const edge of designEdges) assert.deepEqual(afterEdges.get(edge.id), edge)
+    } finally {
+      cleanup()
+    }
+  })
+
+  it('preserves an inline copy emitted by an earlier entry in the same run', async () => {
+    const { graphDir, cleanup } = await setupGraphDir()
+    try {
+      const singlePath = path.join(graphDir, 'single.json')
+      const sharedPath = path.join(graphDir, 'shared.json')
+      fs.writeFileSync(singlePath, spec('OrderItem', ['single']))
+      fs.writeFileSync(sharedPath, spec('OrderItem', ['one', 'two']))
+      const entry = (spec: string) => ({ adapter: 'openapi' as const, spec,
+        componentMapping: { strategy: 'uri-segment' as const, segment: 0 } })
+      await runImport({ imports: [entry(singlePath)] }, makeRuntimeConfig(graphDir))
+      await runImport({ imports: [entry(singlePath), entry(sharedPath)] }, makeRuntimeConfig(graphDir))
+      const graph = await loadGraph({ graphPath: graphDir })
+      assert.ok(graph.nodesById.has('orders.Schema.OrderItem'))
+      for (const suffix of ['', '.fields.id']) {
+        assert.equal(graph.nodesById.get('orders.APIEndpoint.single.schemas.OrderItem' + suffix)?.state, 'implemented')
+      }
+      assert.ok((graph.edgesByFrom.get('orders.APIEndpoint.single.schemas.OrderItem') ?? [])
+        .some(e => e.to === 'orders.APIEndpoint.single.schemas.OrderItem.fields.id'))
+    } finally {
+      cleanup()
+    }
+  })
 })

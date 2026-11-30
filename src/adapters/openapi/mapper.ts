@@ -296,7 +296,7 @@ function walkRefs(node: unknown, visit: (schemaName: string) => void): void {
 
 function countSchemaOperationUsage(document: OpenAPIV3.Document): Map<string, number> {
   const counts = new Map<string, number>()
-  const schemaNames = new Set(Object.keys(document.components?.schemas ?? {}))
+  const schemas = document.components?.schemas ?? {}
   for (const [, pathItem] of Object.entries(document.paths ?? {})) {
     if (!pathItem) continue
     const methods = ['get', 'post', 'put', 'patch', 'delete', 'head', 'options'] as const
@@ -304,9 +304,14 @@ function countSchemaOperationUsage(document: OpenAPIV3.Document): Map<string, nu
       const operation = (pathItem as Record<string, unknown>)[method] as OpenAPIV3.OperationObject | undefined
       if (!operation) continue
       const referenced = new Set<string>()
-      walkRefs(operation, (name) => {
-        if (schemaNames.has(name)) referenced.add(name)
-      })
+      // Mark before descending so cycles terminate and multiple paths from the
+      // same operation contribute only one use of each component schema.
+      const visit = (name: string): void => {
+        if (!Object.hasOwn(schemas, name) || referenced.has(name)) return
+        referenced.add(name)
+        walkRefs(schemas[name], visit)
+      }
+      walkRefs(operation, visit)
       for (const name of referenced) {
         counts.set(name, (counts.get(name) ?? 0) + 1)
       }

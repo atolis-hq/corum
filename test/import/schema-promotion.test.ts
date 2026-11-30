@@ -12,7 +12,9 @@ function makeNode(id: string, state: Node['state'] = 'implemented'): Node {
   return {
     id,
     ...(parts.length > 3 && { parentId: parts.slice(0, -2).join('.') }),
-    template: parts[1] ?? 'Unknown',
+    template: id.includes('.schemas.') ? 'Schema' : parts[1] ?? 'Unknown',
+    extractedFrom: 'spec.yaml',
+    derivedBy: 'adapter:openapi',
     namespace: parts[0],
     state,
     stability: 'unstable',
@@ -81,7 +83,7 @@ describe('detectSchemaPromotions', () => {
     ])
     const newlyCreated = new Set(['orders.Schema.Money'])
 
-    const promotions = detectSchemaPromotions(new Map([...priorNodeIds].map(id => [id, makeNode(id)])), newlyCreated)
+    const promotions = detectSchemaPromotions(new Map([...priorNodeIds].map(id => [id, makeNode(id)])), newlyCreated, new Map([['spec.yaml', 'openapi']]), new Set())
 
     assert.equal(promotions.length, 2)
     assert.ok(promotions.some(p => p.oldPrefix === 'orders.APIEndpoint.createOrder.schemas.Money' && p.newPrefix === 'orders.Schema.Money'))
@@ -92,7 +94,7 @@ describe('detectSchemaPromotions', () => {
     const priorNodeIds = new Set(['orders.Schema.Money', 'orders.APIEndpoint.createOrder.schemas.Money'])
     const newlyCreated = new Set(['orders.Schema.Money'])
 
-    const promotions = detectSchemaPromotions(new Map([...priorNodeIds].map(id => [id, makeNode(id)])), newlyCreated)
+    const promotions = detectSchemaPromotions(new Map([...priorNodeIds].map(id => [id, makeNode(id)])), newlyCreated, new Map([['spec.yaml', 'openapi']]), new Set())
     assert.equal(promotions.length, 0)
   })
 })
@@ -162,7 +164,7 @@ describe('schema promotion with prefix-related roots', () => {
 
   it('does not detect an independent root with an inline-looking ID as a promotion', () => {
     const independent = { ...makeNode('orders.DomainModel.foo.schemas.Money'), parentId: undefined }
-    assert.deepEqual(detectSchemaPromotions(new Map([[independent.id, independent]]), new Set(['orders.Schema.Money'])), [])
+    assert.deepEqual(detectSchemaPromotions(new Map([[independent.id, independent]]), new Set(['orders.Schema.Money']), new Map([['spec.yaml', 'openapi']]), new Set()), [])
   })
 
   it('rewrites owned endpoints but leaves an independent root and its child untouched', () => {
@@ -200,4 +202,35 @@ it('warns rather than redirecting a promoted field to an independent root with t
   assert.equal(diagnostics.length, 1)
   assert.deepEqual(graph.edgesByFrom.get(field.id), [edge])
   assert.equal(graph.edgesByFrom.get(independent.id), undefined)
+})
+
+it('deduplicates converging promotion edges in both in-memory indexes', () => {
+  const oldRoots = ['orders.APIEndpoint.GetOrder.schemas.OrderItem', 'orders.APIEndpoint.ListOrders.schemas.OrderItem']
+  const target = 'orders.Schema.OrderItem'
+  const source = 'orders.DomainModel.order'
+  const graph = makeGraph([
+    ...oldRoots.flatMap(root => [makeNode(root, 'removed'), makeNode(root + '.fields.id', 'removed')]),
+    makeNode(target), makeNode(target + '.fields.id'), makeNode(source),
+  ], oldRoots.map(root => makeEdge(source, root + '.fields.id')))
+  const diagnostics: Diagnostic[] = []
+  rewritePromotedSchemaEdges(graph, oldRoots.map(oldPrefix => ({ oldPrefix, newPrefix: target })), diagnostics)
+  assert.deepEqual(diagnostics, [])
+  assert.equal(graph.edgesByFrom.get(source)?.length, 1)
+  assert.equal(graph.edgesByTo.get(target + '.fields.id')?.length, 1)
+})
+
+it('detects only stale Schema copies owned by an importing adapter', () => {
+  const owner = makeNode('orders.APIEndpoint.one')
+  const inline = { ...makeNode(owner.id + '.schemas.Item'), extractedFrom: undefined, derivedBy: undefined }
+  const otherOwner = { ...makeNode('orders.APIEndpoint.other'), extractedFrom: 'other.yaml' }
+  const other = { ...inline, id: otherOwner.id + '.schemas.Item', parentId: otherOwner.id }
+  const designOwner = { ...makeNode('orders.DomainModel.design'), extractedFrom: undefined, derivedBy: undefined }
+  const design = { ...inline, id: designOwner.id + '.schemas.Item', parentId: designOwner.id }
+  const wrongTemplate = { ...inline, id: owner.id + '.nested.schemas.Item', template: 'Mapping' }
+  const nodes = new Map([owner, inline, otherOwner, other, designOwner, design, wrongTemplate].map(n => [n.id, n]))
+  const sources = new Map([['spec.yaml', 'openapi']])
+  assert.deepEqual(detectSchemaPromotions(nodes, new Set(['orders.Schema.Item']), sources, new Set()), [
+    { oldPrefix: inline.id, newPrefix: 'orders.Schema.Item' },
+  ])
+  assert.deepEqual(detectSchemaPromotions(nodes, new Set(['orders.Schema.Item']), sources, new Set([inline.id])), [])
 })
