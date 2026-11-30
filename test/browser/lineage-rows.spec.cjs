@@ -31,11 +31,13 @@ test('lineage cells are single-line pills and the trays open independently', asy
 
 test('root pages group calls through several children into one row with a via note', async ({ page }) => {
   const EXTERNAL = 'billing.RestAPI.billingApi';
+  let viaNames = [];
   await page.route('**/api/cluster?*', async route => {
     const response = await route.fetch();
     const cluster = await response.json();
     if (cluster.root?.id === MODEL) {
       const children = cluster.descendants.filter((node, index, all) => all.findIndex(other => other.id.split('.').pop() === node.id.split('.').pop()) === index);
+      viaNames = children.slice(0, 2).map(child => child.id.split('.').pop());
       for (const child of children.slice(0, 2)) {
         cluster.edges.push({ id: `${child.id}__calls__${EXTERNAL}`, from: child.id, to: EXTERNAL, type: 'calls', state: 'proposed', stability: 'unstable' });
       }
@@ -48,6 +50,8 @@ test('root pages group calls through several children into one row with a via no
   const grouped = rows.filter({ hasText: 'billingApi' });
   await expect(grouped).toHaveCount(1);
   await expect(grouped).toContainText('via');
+  expect(viaNames).toHaveLength(2);
+  for (const name of viaNames) await expect(grouped).toContainText(name);
 });
 
 test('connection action icons stay on the row at phone width', async ({ page }) => {
