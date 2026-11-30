@@ -16,6 +16,8 @@ test('search finds an operation with its owner and focuses it in the host view',
   await expect(row).toContainText('orders.DomainModel.order');
   await row.click();
   await expect(page).toHaveURL(new RegExp('/node\\?id=' + child.replaceAll('.', '\\.')));
-  await expect(page.getByRole('heading', { name: 'order', exact: true })).toBeVisible();
-  await expect.poll(() => page.evaluate(() => window.scrolledNodes.some(id => id.includes('operations') && id.includes('place')))).toBe(true);
+  // The page is about the operation, not its owner: its own heading, a breadcrumb back to the owner, and no scrolling.
+  await expect(page.getByRole('heading', { name: 'place', exact: true })).toBeVisible();
+  await expect(page.getByTestId('node-breadcrumb')).toContainText('order');
+  expect(await page.evaluate(() => window.scrolledNodes.length)).toBe(0);
 });

@@ -5,6 +5,7 @@ import { loadPlugins, pluginsChanged } from './plugin-loader.js'
 import { createPluginContext } from './context.js'
 import * as theme from './theme.js'
 import * as layout from './layout.js'
+import * as nodeScope from './node-scope.js'
 import { applyPackColours } from './pack-colours.js'
 
 const registry = sdk.createRegistry()
@@ -60,5 +61,5 @@ function createContext(identity, state, onError) {
 
 theme.watchSystem()
 
-const host = { sdk, sdkReact, registry, theme, layout, applyPackColours, ready, createContext, pluginsChangedOnServer, pluginsFailed: false }
+const host = { sdk, sdkReact, registry, theme, layout, nodeScope, applyPackColours, ready, createContext, pluginsChangedOnServer, pluginsFailed: false }
 window.CorumHost = host

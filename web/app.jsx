@@ -44,19 +44,8 @@ const { SearchModal } = window.CorumSearch;
 // includedSchemaNodes panel instead of the root-to-root Connections list.
 const PANEL_EDGE_TYPES = new Set(['triggers', 'produces', 'calls', 'implements', 'reads']);
 
-function classifyEdges(edges, clusterIds) {
-  const inbound = [];
-  const outbound = [];
-  for (const edge of edges) {
-    if (!PANEL_EDGE_TYPES.has(edge.type)) continue;
-    if (clusterIds.has(edge.from) && !clusterIds.has(edge.to)) {
-      outbound.push(edge);
-    } else if (!clusterIds.has(edge.from) && clusterIds.has(edge.to)) {
-      inbound.push(edge);
-    }
-  }
-  return { inbound, outbound };
-}
+// A node page is about the selected node: scoping and edge classification live in host/node-scope.js.
+const { scopeClusterToNode, classifyEdges } = window.CorumHost.nodeScope;
 
 function displayName(id) {
   const parts = id.split('.');
@@ -970,29 +959,16 @@ function NodePage({ nodeId, explorerView = false, templates, templatesByName, on
     }));
   }, [target, rootNode, nodeId, viewingRef]);
 
-  useEffect(() => {
-    if (!cluster || target.kind === 'page' || cluster.root.id === nodeId) return;
-    const nodes = new Map([cluster.root, ...cluster.descendants].map(node => [node.id, node]));
-    let current = nodes.get(nodeId);
-    const seen = new Set();
-    while (current && !seen.has(current.id)) {
-      seen.add(current.id);
-      const anchor = document.getElementById(anchorIdForNode(current.id));
-      if (anchor) {
-        anchor.scrollIntoView({ block: 'start' });
-        break;
-      }
-      current = nodes.get(current.parentId);
-    }
-  }, [cluster, nodeId, target]);
-
   if (!nodeId) return <div className="content"><p className="label-sm">No node selected.</p></div>;
   if (error) return <ErrorPanel message={`Error loading node: ${error}`} />;
   if (!cluster || target.kind === 'page') return <LoadingPanel message="Loading..." />;
 
-  const { root, descendants, includedNodes, edges } = cluster;
+  const { view, ancestors, lookupNodes, container, siblingTypeIds } = scopeClusterToNode(cluster, nodeId);
+  const { root, descendants, includedNodes, edges } = view;
   const clusterIds = new Set([root.id, ...descendants.map(d => d.id)]);
-  const { inbound: panelInbound, outbound: panelOutbound } = classifyEdges(edges, clusterIds);
+  const { inbound: panelInbound, outbound: panelOutbound } = classifyEdges(edges, clusterIds, PANEL_EDGE_TYPES);
+  // Nodes used to resolve the far end of an edge or a type reference: the whole cluster, not just what is displayed.
+  const allNodes = lookupNodes;
   const template = templates.find(item => item.name === root.template);
 
   const displayChildren = new Map();
@@ -1009,13 +985,26 @@ function NodePage({ nodeId, explorerView = false, templates, templatesByName, on
   const rootSpecializedNodes = rootSpecializedTemplates.has(root.template) ? [[root.template, [root]]] : [];
   const childDisplayEntries = [...displayChildren.entries()]
     .filter(([templateName]) => templateName !== 'Field' && templateName !== 'EnumValue' && templateName !== 'Mapping');
-  const displayEntries = [...rootSpecializedNodes, ...childDisplayEntries];
+  // A field or enum value page shows its own row (type, links) inside its container's card, without the siblings.
+  const containerSection = container?.template === 'Schema' ? '.fields.' : '.values.';
+  const containerEntries = container
+    ? [[container.template, [container]]]
+    : [];
+  const containerNodes = container
+    ? allNodes.filter(n => !n.id.startsWith(container.id + containerSection)
+      || n.id === root.id || n.id.startsWith(root.id + '.'))
+    : allNodes;
+  const displayEntries = [...containerEntries, ...rootSpecializedNodes, ...childDisplayEntries];
   // includedNodes now contains only directly-connected external nodes:
   // - Schema / EnumDefinition: with structural children (fields/values) and referenced types
   // - All other templates (DomainEvent, Command, etc.): root metadata only for connectivity panel
   // This is computed server-side via expandExternalNodes, so no client-side filtering is needed.
-  const includedSchemaNodes = includedNodes.filter(n => n.template === 'Schema' && !n.parentId);
-  const includedEnumNodes = includedNodes.filter(n => n.template === 'EnumDefinition' && !n.parentId);
+  // On a scoped page, types owned by the same owner that the subtree links to are carried in too (siblingTypeIds).
+  const includedSchemaNodes = includedNodes.filter(n => n.template === 'Schema' && (!n.parentId || siblingTypeIds.has(n.id)));
+  const includedEnumNodes = includedNodes.filter(n => n.template === 'EnumDefinition' && (!n.parentId || siblingTypeIds.has(n.id)));
+
+  // Owned items link to their own page; the breadcrumb leads back to the owner.
+  const nodeHref = id => buildRoute({ pathname: '/node', params: { id }, branch: viewingRef });
 
   function handlePropertyNavigate(targetNodeId) {
     if (displayedNodeIds.has(targetNodeId)) {
@@ -1035,13 +1024,26 @@ function NodePage({ nodeId, explorerView = false, templates, templatesByName, on
           <StabilityTag stability={root.stability} />
           <NodeLinks nodeId={root.id} surface="header" />
         </div>
+        {ancestors.length > 0 && (
+          <nav className="label-sm" aria-label="Breadcrumb" data-testid="node-breadcrumb" style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 4 }}>
+            {[...ancestors, root].map((node, index, chain) => (
+              <React.Fragment key={node.id}>
+                {index > 0 && <span aria-hidden="true">›</span>}
+                {node.ownedSection && <><span>{node.ownedSection}</span><span aria-hidden="true">›</span></>}
+                {index < chain.length - 1
+                  ? <a className="node-ref-link" href={buildRoute({ pathname: '/node', params: { id: node.id }, branch: viewingRef })} onClick={event => { event.preventDefault(); onNavigate(node.id); }}>{displayName(node.id)}</a>
+                  : <span aria-current="page">{displayName(node.id)}</span>}
+              </React.Fragment>
+            ))}
+          </nav>
+        )}
         <div className="label-sm mono">{root.id}</div>
       </div>
 
       <EdgePanel
         inbound={panelInbound}
         outbound={panelOutbound}
-        allNodes={[root, ...descendants, ...includedNodes]}
+        allNodes={allNodes}
         templates={templates}
         onNavigate={onNavigate}
       />
@@ -1079,7 +1081,8 @@ function NodePage({ nodeId, explorerView = false, templates, templatesByName, on
             key={templateName}
             title={templateName}
             nodes={groupNodes}
-            allNodes={[root, ...descendants, ...includedNodes]}
+            allNodes={container && templateName === container.template ? containerNodes : allNodes}
+            nodeHref={nodeHref}
             edges={edges}
             anchorIdForNode={anchorIdForNode}
             overlayFields={cluster.overlay ? cluster.overlay.fields : null}
@@ -1092,7 +1095,7 @@ function NodePage({ nodeId, explorerView = false, templates, templatesByName, on
           key="__shared-schemas__"
           title="Schema"
           nodes={includedSchemaNodes}
-          allNodes={[root, ...descendants, ...includedNodes]}
+          allNodes={allNodes}
           edges={edges}
           anchorIdForNode={anchorIdForNode}
           isShared={true}
@@ -1104,7 +1107,7 @@ function NodePage({ nodeId, explorerView = false, templates, templatesByName, on
           key="__shared-enums__"
           title="EnumDefinition"
           nodes={includedEnumNodes}
-          allNodes={[root, ...descendants, ...includedNodes]}
+          allNodes={allNodes}
           edges={edges}
           anchorIdForNode={anchorIdForNode}
           isShared={true}
