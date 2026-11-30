@@ -1031,7 +1031,7 @@ function NodePage({ nodeId, explorerView = false, templates, templatesByName, on
                 {index > 0 && <span aria-hidden="true">›</span>}
                 {node.ownedSection && <><span>{node.ownedSection}</span><span aria-hidden="true">›</span></>}
                 {index < chain.length - 1
-                  ? <a href={buildRoute({ pathname: '/node', params: { id: node.id }, branch: viewingRef })} onClick={event => { event.preventDefault(); onNavigate(node.id); }}>{displayName(node.id)}</a>
+                  ? <a className="node-ref-link" href={buildRoute({ pathname: '/node', params: { id: node.id }, branch: viewingRef })} onClick={event => { event.preventDefault(); onNavigate(node.id); }}>{displayName(node.id)}</a>
                   : <span aria-current="page">{displayName(node.id)}</span>}
               </React.Fragment>
             ))}

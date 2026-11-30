@@ -11,7 +11,7 @@ export { MappingInlineRows, SchemaFieldRows, ghostStripeClass, overlayFieldsForS
 
 /* Name of an owned item: a link to the item's own page when the host supplies `nodeHref`. */
 function NodeName({ node, label, nodeHref }) {
-  return nodeHref ? html`<a href=${nodeHref(node.id)}>${label}</a>` : label
+  return nodeHref ? html`<a className="node-ref-link" href=${nodeHref(node.id)}>${label}</a>` : label
 }
 
 function EnumCard({ nodes, allNodes, anchorIdForNode, isShared, nodeHref }) {
