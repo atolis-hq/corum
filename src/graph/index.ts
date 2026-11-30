@@ -1006,3 +1006,133 @@ export function getNamespaces(graph: Graph): Map<string, Namespace> {
 }
 
 export { getGraphRollup, type GraphRollupOptions, type GraphRollup, type RollupGroup, type RollupPair } from './rollup.js'
+
+export type PathEndpoint = string | { namespace: string }
+export type FindPathsOptions = Pick<GetLineageOptions, 'edgeTypes' | 'nodeTypes' | 'excludeNodeTypes' | 'namespaces' | 'excludeNamespaces'> & {
+  from: PathEndpoint
+  to: PathEndpoint
+  direction?: 'directed' | 'undirected'
+  maxDepth?: number
+  maxPaths?: number
+  lean?: boolean
+}
+export type PathStep = { from: string; to: string; edgeId: string; edgeType: string; reversed?: true }
+export type FoundPath = { length: number; steps: PathStep[] }
+export type PathNode = Pick<Node, 'id' | 'template' | 'namespace' | 'state' | 'stability'>
+
+/** Shared transport parser; reject ambiguous selectors rather than silently choosing one. */
+export function parsePathEndpoint(id: unknown, namespace: unknown): PathEndpoint {
+  if (id !== undefined && namespace === undefined && typeof id === 'string' && id.trim()) return id
+  if (namespace !== undefined && id === undefined && typeof namespace === 'string' && namespace.trim()) return { namespace }
+  throw new QueryError('Specify exactly one non-empty node ID or namespace per endpoint')
+}
+
+/** Exact top-k simple paths, with reverse-distance pruning and deterministic hop-first ordering. */
+export function findPaths(graph: Graph, options: FindPathsOptions): { paths: FoundPath[]; nodes: PathNode[] } {
+  function bound(value: number | undefined, fallback: number, minimum: number, cap: number): number {
+    if (value === undefined) return fallback
+    if (!Number.isInteger(value) || value < minimum) throw new QueryError('Invalid path bound')
+    return Math.min(value, cap)
+  }
+  const depth = bound(options.maxDepth, 6, 0, 15)
+  const limit = bound(options.maxPaths, 5, 1, 20)
+  const direction = options.direction ?? 'directed'
+  if (direction !== 'directed' && direction !== 'undirected') throw new QueryError('Invalid path direction')
+  const resolve = createAliasResolver(graph)
+  function endpoint(value: PathEndpoint): string[] {
+    if (typeof value === 'string' && value.trim()) {
+      const id = resolve(value)
+      if (!graph.nodesById.has(id)) throw new QueryError(`Node not found: ${value}`)
+      return [id]
+    }
+    if (value && typeof value === 'object' && typeof value.namespace === 'string' && value.namespace.trim()) {
+      return [...graph.nodesById.values()].filter(n => n.namespace === value.namespace).map(n => n.id)
+    }
+    throw new QueryError('Invalid path endpoint')
+  }
+  const sources = endpoint(options.from), targets = endpoint(options.to)
+  const field = (id: string): boolean => templateHasRole(graph.templates, graph.nodesById.get(id)?.template ?? '', 'field')
+  const fieldsAllowed = (typeof options.from === 'string' && sources.some(field)) || (typeof options.to === 'string' && targets.some(field)) || !!options.edgeTypes?.some(t => t === 'maps-to' || t === 'derived-from')
+  const structural = getStructuralNodeTemplates(graph)
+  function included(id: string): boolean {
+    const n = graph.nodesById.get(id)
+    if (!n || n.state === 'removed') return false
+    if (options.namespaces?.length && !options.namespaces.includes(n.namespace)) return false
+    if (options.excludeNamespaces?.includes(n.namespace) || options.excludeNodeTypes?.includes(n.template)) return false
+    if (options.nodeTypes?.length) return options.nodeTypes.includes(n.template)
+    if (options.excludeNodeTypes?.length) return true
+    return !structural.has(n.template) || (fieldsAllowed && field(id))
+  }
+  for (const type of options.edgeTypes ?? []) {
+    if (!getEdgeTypeDef(graph, type)) throw new QueryError(`Unknown edge type: ${type}`)
+  }
+  const adjacency = new Map<string, PathStep[]>()
+  const incoming = new Map<string, string[]>()
+  function add(from: string, to: string, edge: Edge, reversed: boolean): void {
+    const step: PathStep = { from, to, edgeId: edge.id, edgeType: edge.type, ...(reversed ? { reversed: true as const } : {}) }
+    adjacency.set(from, [...(adjacency.get(from) ?? []), step])
+    incoming.set(to, [...(incoming.get(to) ?? []), from])
+  }
+  const seenEdges = new Set<string>()
+  for (const edges of graph.edgesByFrom.values()) for (const edge of edges) {
+    if (seenEdges.has(edge.id)) continue
+    seenEdges.add(edge.id)
+    if (!isLiveEdge(edge) || !isVisibleEdgeType(graph, edge.type) || (options.edgeTypes && !options.edgeTypes.includes(edge.type))) continue
+    const from = resolve(edge.from), to = resolve(edge.to)
+    if (!included(from) || !included(to)) continue
+    const inverted = edge.type === 'derived-from' && field(from) && field(to)
+    if (direction === 'undirected') { add(from, to, edge, false); add(to, from, edge, true) }
+    else if (inverted) add(to, from, edge, true)
+    else add(from, to, edge, false)
+  }
+  const compare = (a: string, b: string): number => a < b ? -1 : a > b ? 1 : 0
+  const compareStep = (a: PathStep, b: PathStep): number => compare(a.edgeId, b.edgeId) || compare(a.from, b.from) || compare(a.to, b.to)
+  function comparePath(a: FoundPath, b: FoundPath): number {
+    for (let i = 0; i < a.steps.length; i++) {
+      const order = compareStep(a.steps[i], b.steps[i])
+      if (order) return order
+    }
+    return 0
+  }
+  for (const steps of adjacency.values()) steps.sort(compareStep)
+  const targetSet = new Set(targets.filter(included))
+  const distance = new Map([...targetSet].map(id => [id, 0]))
+  const queue = [...targetSet]
+  for (let i = 0; i < queue.length; i++) {
+    const id = queue[i], d = distance.get(id)!
+    if (d >= depth) continue
+    for (const previous of incoming.get(id) ?? []) if (!distance.has(previous)) {
+      distance.set(previous, d + 1); queue.push(previous)
+    }
+  }
+  const paths: FoundPath[] = [], participating = new Set<string>()
+  const starts = sources.filter(included).sort(compare)
+  // Merge per-source candidates at each hop count so ranking does not privilege a namespace member.
+  for (let hops = 0; hops <= depth && paths.length < limit; hops++) {
+    const candidates: Array<{ path: FoundPath; ids: string[] }> = []
+    for (const start of starts) {
+      let count = 0
+      function visit(id: string, steps: PathStep[], ids: string[]): void {
+        if (count >= limit || (distance.get(id) ?? Infinity) > hops - steps.length) return
+        if (steps.length === hops) {
+          if (targetSet.has(id)) { candidates.push({ path: { length: hops, steps }, ids }); count++ }
+          return
+        }
+        for (const step of adjacency.get(id) ?? []) {
+          if (!ids.includes(step.to)) visit(step.to, [...steps, step], [...ids, step.to])
+          if (count >= limit) break
+        }
+      }
+      visit(start, [], [start])
+    }
+    candidates.sort((a, b) => comparePath(a.path, b.path) || compare(a.ids[0], b.ids[0]))
+    for (const { path, ids } of candidates.slice(0, limit - paths.length)) {
+      paths.push(path); ids.forEach(id => participating.add(id))
+    }
+  }
+  const nodes = [...participating].sort(compare).map(id => {
+    const n = graph.nodesById.get(id)!
+    return options.lean === false ? n : { id: n.id, template: n.template, namespace: n.namespace, state: n.state, stability: n.stability }
+  })
+  return { paths, nodes }
+}
