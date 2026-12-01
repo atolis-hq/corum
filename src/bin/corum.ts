@@ -75,6 +75,7 @@ program
     await startWebServer(graph, {
       graphPath: config.graphPath,
       source: config.source,
+      gitPollSeconds: config.gitPollSeconds,
       port: opts.port,
       pluginDirs: pluginDirs.length > 0 ? pluginDirs : undefined,
     })
