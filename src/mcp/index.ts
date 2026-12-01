@@ -1530,6 +1530,7 @@ export async function startMcpServer(options: McpServerOptions = {}): Promise<vo
         graphPath: config.graphPath,
         fileWatcher: config.fileWatcherGraphPath && watch ? true : undefined,
         source: config.source,
+        gitPollSeconds: config.gitPollSeconds,
         onReload: () => mcpCache?.invalidate(),
       })
     } catch (err) {
